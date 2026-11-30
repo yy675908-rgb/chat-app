@@ -11,13 +11,18 @@ void main() {
     sentAt: DateTime.utc(2026),
   );
 
-  Widget view({bool pending = false, bool learned = false}) => MaterialApp(
+  Widget view({
+    bool pending = false,
+    bool learned = false,
+    VoidCallback? onDelete,
+  }) => MaterialApp(
     home: Scaffold(
       body: MessageBubble(
         message: reply,
         characterName: '阿野',
         showActions: true,
         onEdit: () {},
+        onDelete: onDelete,
         onLearnStyle: () {},
         styleExtractionPending: pending,
         styleExtractionLearned: learned,
@@ -50,5 +55,16 @@ void main() {
     await tester.pumpWidget(view(learned: true));
     expect(find.byTooltip('已提炼回应偏好'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('a visible message can request deletion', (tester) async {
+    var deleted = false;
+    await tester.pumpWidget(view(onDelete: () => deleted = true));
+
+    final deleteButton = find.byTooltip('删除消息');
+    expect(deleteButton, findsOneWidget);
+    await tester.tap(deleteButton);
+
+    expect(deleted, isTrue);
   });
 }

@@ -204,6 +204,53 @@ void main() {
   );
 
   test(
+    'conversation transient cleanup preserves memories and response preferences',
+    () async {
+      final store = ChatStore();
+      final character = CharacterProfile.newCharacter(
+        DateTime.utc(2026, 11, 30),
+      ).copyWith(status: '有点担心');
+      await store.saveCharacters([character]);
+      await store.addMemory(
+        '要一直记住的共同经历',
+        characterId: character.id,
+        sourceConversationId: 'conversation-a',
+      );
+      await store.addStylePreference(
+        '回答时先说结论',
+        sourceConversationId: 'conversation-a',
+        sourceCharacterId: character.id,
+      );
+      await store.saveConversationMood(
+        'conversation-a',
+        character.id,
+        '担心',
+      );
+      await store.saveCharacterMood('担心', character.id);
+      await store.saveCharacterMoodSource(character.id, 'conversation-a');
+      await store.saveCharacterStatusSource(character.id, 'conversation-a');
+
+      await store.clearConversationTransientState(
+        conversationId: 'conversation-a',
+        characterIds: [character.id],
+      );
+
+      expect(await store.loadMemories(characterId: character.id), [
+        '要一直记住的共同经历',
+      ]);
+      expect(await store.loadStylePreferences(characterId: character.id), [
+        '回答时先说结论',
+      ]);
+      expect(
+        await store.loadConversationMood('conversation-a', character.id),
+        isEmpty,
+      );
+      expect(await store.loadCharacterMood(character.id), isEmpty);
+      expect((await store.loadCharacters()).single.status, isEmpty);
+    },
+  );
+
+  test(
     'deleting a character clears scoped relationship state completely',
     () async {
       final store = ChatStore();
