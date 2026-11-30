@@ -26,7 +26,7 @@ class ChatMessageList extends StatefulWidget {
     required this.onScrollActivity,
     required this.onResumeStreamingFollow,
     required this.onEdit,
-    required this.onDelete,
+    this.onDelete,
     this.onSendEdited,
     required this.onMoveVariant,
     required this.onLike,
@@ -52,7 +52,7 @@ class ChatMessageList extends StatefulWidget {
   final VoidCallback onScrollActivity;
   final VoidCallback onResumeStreamingFollow;
   final Future<void> Function(int index) onEdit;
-  final Future<void> Function(int index) onDelete;
+  final Future<void> Function(int index)? onDelete;
   final Future<void> Function(int index)? onSendEdited;
   final Future<void> Function(int index, int delta) onMoveVariant;
   final Future<void> Function(int index) onLike;
@@ -378,7 +378,9 @@ class _ChatMessageListState extends State<ChatMessageList> {
                           widget.generating &&
                           message.id == widget.activeReplyId,
                       onEdit: canEdit ? () => widget.onEdit(index) : null,
-                      onDelete: canEdit ? () => widget.onDelete(index) : null,
+                      onDelete: canEdit && widget.onDelete != null
+                          ? () => widget.onDelete!(index)
+                          : null,
                       onSendEdited:
                           message.author == MessageAuthor.user && canEdit
                           ? () => widget.onSendEdited?.call(index)
