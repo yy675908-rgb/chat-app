@@ -593,8 +593,14 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('chat-character-edit')));
       await tester.pumpAndSettle();
-      expect(find.text('角色设定'), findsOneWidget);
-      Navigator.of(tester.element(find.text('角色设定'))).pop();
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('角色设定'),
+        ),
+        findsOneWidget,
+      );
+      Navigator.of(tester.element(find.byType(AppBar))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.byType(TextField));
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
