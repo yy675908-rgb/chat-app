@@ -296,6 +296,10 @@ class MessageBubble extends StatelessWidget {
                           icon: Icons.edit_outlined,
                           onPressed: onEdit,
                         ),
+                        _RetryPicker(
+                          options: retryModels,
+                          onSelected: onRetryWithModel,
+                        ),
                         if (message.variantCount > 1)
                           _VersionControl(
                             current: message.variantNumber,
@@ -331,10 +335,6 @@ class MessageBubble extends StatelessWidget {
                               styleExtractionPending || styleExtractionLearned,
                           filled: true,
                           busy: styleExtractionPending,
-                        ),
-                        _RetryPicker(
-                          options: retryModels,
-                          onSelected: onRetryWithModel,
                         ),
                         if (onDelete != null)
                           _BubbleAction(

@@ -253,6 +253,86 @@ void main() {
     );
   });
 
+  testWidgets('multiple selected messages delete together and keep memory', (
+    tester,
+  ) async {
+    final store = ChatStore();
+    final conversation =
+        (await store.loadConversations(characterId: 'character-lin')).first;
+    final now = DateTime.utc(2026, 11, 30, 13);
+    await store.saveMessages(conversation.id, [
+      ChatMessage(
+        id: 'greeting',
+        author: MessageAuthor.character,
+        text: '你好',
+        sentAt: now,
+        speakerCharacterId: 'character-lin',
+      ),
+      ChatMessage(
+        id: 'delete-a',
+        author: MessageAuthor.user,
+        text: '删除第一条',
+        sentAt: now.add(const Duration(minutes: 1)),
+      ),
+      ChatMessage(
+        id: 'delete-b',
+        author: MessageAuthor.character,
+        text: '删除第二条',
+        sentAt: now.add(const Duration(minutes: 2)),
+        speakerCharacterId: 'character-lin',
+      ),
+      ChatMessage(
+        id: 'keep-c',
+        author: MessageAuthor.user,
+        text: '保留这一条',
+        sentAt: now.add(const Duration(minutes: 3)),
+      ),
+    ]);
+    await store.addMemory(
+      '批量删除后仍保留的记忆',
+      characterId: 'character-lin',
+      sourceConversationId: conversation.id,
+    );
+    await store.addStylePreference(
+      '批量删除后仍保留的偏好',
+      sourceConversationId: conversation.id,
+      sourceCharacterId: 'character-lin',
+    );
+
+    await openChat(tester, <_ControlledReply>[]);
+    await tester.tap(find.byTooltip('多选聊天记录'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 0 条'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('message-select-delete-a')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('message-select-delete-b')));
+    await tester.pump();
+    expect(find.text('已选择 2 条'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除选中消息'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除选中的 2 条消息？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('删除第一条'), findsNothing);
+    expect(find.text('删除第二条'), findsNothing);
+    expect(find.text('保留这一条'), findsOneWidget);
+    final savedIds = (await store.loadMessages(
+      conversation.id,
+    )).map((message) => message.id);
+    expect(savedIds, isNot(contains('delete-a')));
+    expect(savedIds, isNot(contains('delete-b')));
+    expect(await store.loadMemories(characterId: 'character-lin'), [
+      '批量删除后仍保留的记忆',
+    ]);
+    expect(
+      await store.loadStylePreferences(characterId: 'character-lin'),
+      ['批量删除后仍保留的偏好'],
+    );
+  });
+
   testWidgets('retry uses the requested model prompt', (tester) async {
     final preferences = await SharedPreferences.getInstance();
     final multiModel = provider.copyWith(
@@ -497,7 +577,7 @@ void main() {
   );
 
   testWidgets(
-    'top character button opens the picker and keyboard keeps the composer visible',
+    'top character controls edit and switch while keyboard keeps composer visible',
     (tester) async {
       tester.view.physicalSize = const Size(360, 780);
       tester.view.devicePixelRatio = 1;
@@ -510,6 +590,11 @@ void main() {
       expect(find.text('切换角色'), findsOneWidget);
       expect(find.text('添加新角色'), findsOneWidget);
       Navigator.of(tester.element(find.text('切换角色'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('chat-character-edit')));
+      await tester.pumpAndSettle();
+      expect(find.text('角色设定'), findsOneWidget);
+      Navigator.of(tester.element(find.text('角色设定'))).pop();
       await tester.pumpAndSettle();
       await tester.tap(find.byType(TextField));
       tester.view.viewInsets = const FakeViewPadding(bottom: 300);
