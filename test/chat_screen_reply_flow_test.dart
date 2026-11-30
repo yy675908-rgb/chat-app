@@ -184,6 +184,75 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('deleting one message keeps saved memory and response preference', (
+    tester,
+  ) async {
+    final store = ChatStore();
+    final conversation =
+        (await store.loadConversations(characterId: 'character-lin')).first;
+    final now = DateTime.utc(2026, 11, 30, 12);
+    await store.saveMessages(conversation.id, [
+      ChatMessage(
+        id: 'greeting',
+        author: MessageAuthor.character,
+        text: '你好',
+        sentAt: now,
+        speakerCharacterId: 'character-lin',
+      ),
+      ChatMessage(
+        id: 'delete-target',
+        author: MessageAuthor.user,
+        text: '请删掉这条',
+        sentAt: now.add(const Duration(minutes: 1)),
+      ),
+      ChatMessage(
+        id: 'kept-reply',
+        author: MessageAuthor.character,
+        text: '这条保留',
+        sentAt: now.add(const Duration(minutes: 2)),
+        speakerCharacterId: 'character-lin',
+      ),
+    ]);
+    await store.addMemory(
+      '已经提炼的共同记忆',
+      characterId: 'character-lin',
+      sourceConversationId: conversation.id,
+    );
+    await store.addStylePreference(
+      '回答保持简洁',
+      sourceConversationId: conversation.id,
+      sourceCharacterId: 'character-lin',
+    );
+
+    await openChat(tester, <_ControlledReply>[]);
+    final target = find.byKey(const ValueKey('chat-message-delete-target'));
+    await tester.ensureVisible(target);
+    final deleteButton = find.descendant(
+      of: target,
+      matching: find.byTooltip('删除消息'),
+    );
+    expect(deleteButton, findsOneWidget);
+    await tester.tap(deleteButton);
+    await tester.pumpAndSettle();
+    expect(find.text('删除这条消息？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('请删掉这条'), findsNothing);
+    expect(find.text('这条保留'), findsOneWidget);
+    expect(
+      (await store.loadMessages(conversation.id)).map((message) => message.id),
+      isNot(contains('delete-target')),
+    );
+    expect(await store.loadMemories(characterId: 'character-lin'), [
+      '已经提炼的共同记忆',
+    ]);
+    expect(
+      await store.loadStylePreferences(characterId: 'character-lin'),
+      ['回答保持简洁'],
+    );
+  });
+
   testWidgets('retry uses the requested model prompt', (tester) async {
     final preferences = await SharedPreferences.getInstance();
     final multiModel = provider.copyWith(

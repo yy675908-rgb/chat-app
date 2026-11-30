@@ -853,7 +853,6 @@ class ChatStore {
     required String conversationId,
     required Iterable<String> characterIds,
   }) async {
-    await clearConversationMoods(conversationId);
     final ids = characterIds.where((id) => id.trim().isNotEmpty).toSet();
 
     final preferenceSources = await loadStylePreferenceSources();
@@ -879,10 +878,6 @@ class ChatStore {
       );
     }
 
-    if (ids.isEmpty) return;
-    final characters = await loadCharacters();
-    var charactersChanged = false;
-
     for (final characterId in ids) {
       final sources = await loadMemorySources(characterId);
       final memoriesToRemove = sources.entries
@@ -898,7 +893,26 @@ class ChatStore {
         sources.removeWhere((_, source) => source == conversationId);
         await saveMemorySources(characterId, sources);
       }
+    }
 
+    await clearConversationTransientState(
+      conversationId: conversationId,
+      characterIds: ids,
+    );
+  }
+
+  Future<void> clearConversationTransientState({
+    required String conversationId,
+    required Iterable<String> characterIds,
+  }) async {
+    await clearConversationMoods(conversationId);
+    final ids = characterIds.where((id) => id.trim().isNotEmpty).toSet();
+    if (ids.isEmpty) return;
+
+    final characters = await loadCharacters();
+    var charactersChanged = false;
+
+    for (final characterId in ids) {
       if (await loadCharacterMoodSource(characterId) == conversationId) {
         await saveCharacterMood('', characterId);
         await saveCharacterMoodSource(characterId, '');

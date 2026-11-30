@@ -421,7 +421,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       builder: (context) => AlertDialog(
         title: const Text('删除这段对话？'),
         content: Text(
-          '“${conversation.title}”会从这台设备删除。由这段对话产生的共同记忆、回应偏好和心绪也会一并清除。',
+          '“${conversation.title}”会从这台设备删除。共同记忆和回应偏好会保留，心绪会清除。',
         ),
         actions: [
           TextButton(
@@ -440,7 +440,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final affectedCharacterIds = conversation.isGroup
         ? conversation.participantIds
         : <String>[conversation.characterId];
-    await _chatStore.clearConversationDerivedState(
+    await _chatStore.clearConversationTransientState(
       conversationId: conversation.id,
       characterIds: affectedCharacterIds,
     );
@@ -500,8 +500,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         title: const Text('清空全部对话？'),
         content: Text(
           _groupScope
-              ? '当前群聊空间里的全部对话都会删除，且无法恢复。'
-              : '当前角色的全部对话都会删除，且无法恢复。由这些对话产生的共同记忆、回应偏好和心绪也会一并清除。',
+              ? '当前群聊空间里的全部对话都会删除，且无法恢复。共同记忆和回应偏好会保留。'
+              : '当前角色的全部对话都会删除，且无法恢复。共同记忆和回应偏好会保留，心绪会清除。',
         ),
         actions: [
           TextButton(
@@ -522,7 +522,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final affectedCharacterIds = conversation.isGroup
           ? conversation.participantIds
           : <String>[conversation.characterId];
-      await _chatStore.clearConversationDerivedState(
+      await _chatStore.clearConversationTransientState(
         conversationId: conversation.id,
         characterIds: affectedCharacterIds,
       );
@@ -1664,6 +1664,93 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (value == null || value.isEmpty || value == original.text) return;
     setState(() => _messages[messageIndex] = original.editText(value));
     await _persistMessages();
+  }
+
+  Future<void> _deleteMessage(int messageIndex) async {
+    if (_isBusy || messageIndex < 0 || messageIndex >= _messages.length) {
+      return;
+    }
+    final target = _messages[messageIndex];
+    if (target.author == MessageAuthor.system) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('删除这条消息？'),
+        content: const Text('只删除这条聊天记录。已提炼的共同记忆和回应偏好会保留。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    await _waitForPendingPersistence();
+    if (!mounted || messageIndex >= _messages.length) return;
+    final currentTarget = _messages[messageIndex];
+    if (currentTarget.id != target.id) return;
+
+    final selectedVariantId = target.activeVariant?.id;
+    final nextMessages = <ChatMessage>[];
+    for (var index = 0; index < _messages.length; index++) {
+      final message = _messages[index];
+      if (index == messageIndex) continue;
+      final boundVariantId = message.branchBindings[target.id];
+      if (boundVariantId != null && boundVariantId != selectedVariantId) {
+        continue;
+      }
+      if (boundVariantId == null) {
+        nextMessages.add(message);
+        continue;
+      }
+      final bindings = Map<String, String>.from(message.branchBindings)
+        ..remove(target.id);
+      nextMessages.add(message.copyWith(branchBindings: bindings));
+    }
+
+    final current = _currentConversation;
+    final resetConversation = current?.copyWith(
+      branchSummaries: const {},
+      summarizedThroughMessageIds: const {},
+    );
+    setState(() {
+      _messages = nextMessages;
+      _styleExtractionPending.removeWhere(
+        (key) => key.startsWith('${target.id}/'),
+      );
+      _styleExtractionLearned.removeWhere(
+        (key) => key.startsWith('${target.id}/'),
+      );
+      _autoMemoryExtractionMarkers.removeWhere(
+        (marker) => marker.startsWith('${current?.id}|'),
+      );
+      _compressionPromptedAtCounts.removeWhere(
+        (key, _) => key.startsWith('${current?.id}|'),
+      );
+      if (_searchTargetMessageId == target.id) {
+        _searchTargetMessageId = null;
+        _searchTargetRequest++;
+      }
+      if (resetConversation != null) {
+        _currentConversation = resetConversation;
+        _conversations = _conversations
+            .map(
+              (conversation) => conversation.id == resetConversation.id
+                  ? resetConversation
+                  : conversation,
+            )
+            .toList();
+      }
+    });
+    await _persistMessages();
+    if (mounted) _showMessage('已删除，记忆与回应偏好已保留');
   }
 
   Future<void> _sendFromUserMessage(int messageIndex) async {
@@ -3360,6 +3447,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             onScrollActivity: _updateStreamingFollow,
                             onResumeStreamingFollow: _resumeStreamingFollow,
                             onEdit: _editMessage,
+                            onDelete: _deleteMessage,
                             onSendEdited: _sendFromUserMessage,
                             onMoveVariant: _moveVariant,
                             onLike: _toggleLike,

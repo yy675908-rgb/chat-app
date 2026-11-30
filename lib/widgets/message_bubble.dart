@@ -30,6 +30,7 @@ class MessageBubble extends StatelessWidget {
     this.styleExtractionPending = false,
     this.styleExtractionLearned = false,
     this.onEdit,
+    this.onDelete,
     this.onSendEdited,
     this.retryModels = const [],
     this.onRetryWithModel,
@@ -48,6 +49,7 @@ class MessageBubble extends StatelessWidget {
   final bool styleExtractionPending;
   final bool styleExtractionLearned;
   final VoidCallback? onEdit;
+  final VoidCallback? onDelete;
   final VoidCallback? onSendEdited;
   final List<RetryModelOption> retryModels;
   final ValueChanged<RetryModelOption>? onRetryWithModel;
@@ -139,6 +141,14 @@ class MessageBubble extends StatelessWidget {
                       icon: Icons.send_rounded,
                       onPressed: onSendEdited,
                     ),
+                    if (onDelete != null) ...[
+                      const SizedBox(width: 6),
+                      _BubbleAction(
+                        tooltip: '删除消息',
+                        icon: Icons.delete_outline_rounded,
+                        onPressed: onDelete,
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -326,6 +336,12 @@ class MessageBubble extends StatelessWidget {
                           options: retryModels,
                           onSelected: onRetryWithModel,
                         ),
+                        if (onDelete != null)
+                          _BubbleAction(
+                            tooltip: '删除消息',
+                            icon: Icons.delete_outline_rounded,
+                            onPressed: onDelete,
+                          ),
                       ],
                     ),
                           )
