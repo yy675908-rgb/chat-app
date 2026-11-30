@@ -238,7 +238,7 @@ class _CharacterScreenState extends State<CharacterScreen> {
             scrollPadding: const EdgeInsets.only(bottom: 24),
             decoration: const InputDecoration(
               labelText: '角色设定',
-              hintText: '写清角色的性格、关系、语气和边界',
+              hintText: '建议用“你是……”开头，再写性格、关系、语气和边界',
               alignLabelWithHint: true,
             ),
           ),

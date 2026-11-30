@@ -15,6 +15,7 @@ void main() {
     bool pending = false,
     bool learned = false,
     VoidCallback? onDelete,
+    bool withRetry = false,
   }) => MaterialApp(
     home: Scaffold(
       body: MessageBubble(
@@ -24,6 +25,16 @@ void main() {
         onEdit: () {},
         onDelete: onDelete,
         onLearnStyle: () {},
+        retryModels: withRetry
+            ? const [
+                RetryModelOption(
+                  providerId: 'test',
+                  providerName: 'Test',
+                  modelId: 'model',
+                ),
+              ]
+            : const [],
+        onRetryWithModel: withRetry ? (_) {} : null,
         styleExtractionPending: pending,
         styleExtractionLearned: learned,
       ),
@@ -66,5 +77,17 @@ void main() {
     await tester.tap(deleteButton);
 
     expect(deleted, isTrue);
+  });
+
+  testWidgets('regenerate sits immediately after edit', (tester) async {
+    await tester.pumpWidget(view(withRetry: true));
+
+    final editX = tester.getTopLeft(find.byTooltip('编辑')).dx;
+    final retryX = tester
+        .getTopLeft(find.byTooltip('选择模型重新生成'))
+        .dx;
+    final copyX = tester.getTopLeft(find.byTooltip('复制')).dx;
+    expect(retryX, greaterThan(editX));
+    expect(retryX, lessThan(copyX));
   });
 }

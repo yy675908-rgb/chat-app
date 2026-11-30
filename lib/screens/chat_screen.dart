@@ -99,6 +99,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _streamRevision = ValueNotifier<int>(0);
   String? _searchTargetMessageId;
   int _searchTargetRequest = 0;
+  bool _messageSelectionMode = false;
+  final Set<String> _selectedMessageIds = {};
   bool _checkingProactiveMessage = false;
   Timer? _proactiveTimer;
   Future<void> _persistQueue = Future<void>.value();
@@ -112,6 +114,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _controller.clear();
     _searchTargetMessageId = null;
     _searchTargetRequest++;
+    _messageSelectionMode = false;
+    _selectedMessageIds.clear();
     _pointerHoldingMessages = false;
     _followStreamingOutput = true;
   }
@@ -1666,18 +1670,72 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _persistMessages();
   }
 
-  Future<void> _deleteMessage(int messageIndex) async {
-    if (_isBusy || messageIndex < 0 || messageIndex >= _messages.length) {
+  void _startMessageSelection() {
+    if (_isBusy || _currentConversation == null) return;
+    final selectable = _visibleMessageIndices.any(
+      (index) => _messages[index].author != MessageAuthor.system,
+    );
+    if (!selectable) {
+      _showMessage('当前没有可选择的聊天记录');
       return;
     }
-    final target = _messages[messageIndex];
-    if (target.author == MessageAuthor.system) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _messageSelectionMode = true;
+      _selectedMessageIds.clear();
+    });
+  }
 
+  void _cancelMessageSelection() {
+    if (!_messageSelectionMode) return;
+    setState(() {
+      _messageSelectionMode = false;
+      _selectedMessageIds.clear();
+    });
+  }
+
+  void _toggleMessageSelection(int messageIndex) {
+    if (!_messageSelectionMode ||
+        messageIndex < 0 ||
+        messageIndex >= _messages.length) {
+      return;
+    }
+    final message = _messages[messageIndex];
+    if (message.author == MessageAuthor.system) return;
+    setState(() {
+      if (!_selectedMessageIds.add(message.id)) {
+        _selectedMessageIds.remove(message.id);
+      }
+    });
+  }
+
+  void _toggleSelectAllVisibleMessages() {
+    final visibleIds = <String>{
+      for (final index in _visibleMessageIndices)
+        if (_messages[index].author != MessageAuthor.system)
+          _messages[index].id,
+    };
+    if (visibleIds.isEmpty) return;
+    final allSelected = visibleIds.every(_selectedMessageIds.contains);
+    setState(() {
+      if (allSelected) {
+        _selectedMessageIds.removeAll(visibleIds);
+      } else {
+        _selectedMessageIds.addAll(visibleIds);
+      }
+    });
+  }
+
+  Future<bool> _confirmMessageDeletion(int count) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('删除这条消息？'),
-        content: const Text('只删除这条聊天记录。已提炼的共同记忆和回应偏好会保留。'),
+        title: Text(count == 1 ? '删除这条消息？' : '删除选中的 $count 条消息？'),
+        content: Text(
+          count == 1
+              ? '只删除这条聊天记录。已提炼的共同记忆和回应偏好会保留。'
+              : '选中的聊天记录将被删除。已提炼的共同记忆和回应偏好会保留。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1690,51 +1748,80 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (confirmed != true) return;
+    return confirmed == true;
+  }
 
-    await _waitForPendingPersistence();
-    if (!mounted || messageIndex >= _messages.length) return;
-    final currentTarget = _messages[messageIndex];
-    if (currentTarget.id != target.id) return;
-
+  List<ChatMessage> _removeMessageFromHistory(
+    List<ChatMessage> source,
+    String targetId,
+  ) {
+    final targetIndex = source.indexWhere((message) => message.id == targetId);
+    if (targetIndex < 0) return source;
+    final target = source[targetIndex];
     final selectedVariantId = target.activeVariant?.id;
-    final nextMessages = <ChatMessage>[];
-    for (var index = 0; index < _messages.length; index++) {
-      final message = _messages[index];
-      if (index == messageIndex) continue;
+    final next = <ChatMessage>[];
+    for (var index = 0; index < source.length; index++) {
+      final message = source[index];
+      if (index == targetIndex) continue;
       final boundVariantId = message.branchBindings[target.id];
       if (boundVariantId != null && boundVariantId != selectedVariantId) {
         continue;
       }
       if (boundVariantId == null) {
-        nextMessages.add(message);
+        next.add(message);
         continue;
       }
       final bindings = Map<String, String>.from(message.branchBindings)
         ..remove(target.id);
-      nextMessages.add(message.copyWith(branchBindings: bindings));
+      next.add(message.copyWith(branchBindings: bindings));
+    }
+    return next;
+  }
+
+  Future<void> _deleteMessages(Set<String> targetIds) async {
+    if (targetIds.isEmpty) return;
+    await _waitForPendingPersistence();
+    if (!mounted) return;
+
+    final orderedTargetIds = [
+      for (final message in _messages)
+        if (targetIds.contains(message.id) &&
+            message.author != MessageAuthor.system)
+          message.id,
+    ];
+    if (orderedTargetIds.isEmpty) return;
+
+    var nextMessages = List<ChatMessage>.from(_messages);
+    for (final targetId in orderedTargetIds) {
+      nextMessages = _removeMessageFromHistory(nextMessages, targetId);
     }
 
     final current = _currentConversation;
+    final currentId = current?.id ?? '';
     final resetConversation = current?.copyWith(
       branchSummaries: const {},
       summarizedThroughMessageIds: const {},
     );
+    final removedIds = orderedTargetIds.toSet();
     setState(() {
       _messages = nextMessages;
+      _messageSelectionMode = false;
+      _selectedMessageIds.clear();
       _styleExtractionPending.removeWhere(
-        (key) => key.startsWith('${target.id}/'),
+        (key) => removedIds.any((id) => key.startsWith('$id/')),
       );
       _styleExtractionLearned.removeWhere(
-        (key) => key.startsWith('${target.id}/'),
+        (key) => removedIds.any((id) => key.startsWith('$id/')),
       );
-      _autoMemoryExtractionMarkers.removeWhere(
-        (marker) => marker.startsWith('${current?.id}|'),
-      );
-      _compressionPromptedAtCounts.removeWhere(
-        (key, _) => key.startsWith('${current?.id}|'),
-      );
-      if (_searchTargetMessageId == target.id) {
+      if (currentId.isNotEmpty) {
+        _autoMemoryExtractionMarkers.removeWhere(
+          (marker) => marker.startsWith('$currentId|'),
+        );
+        _compressionPromptedAtCounts.removeWhere(
+          (key, _) => key.startsWith('$currentId|'),
+        );
+      }
+      if (removedIds.contains(_searchTargetMessageId)) {
         _searchTargetMessageId = null;
         _searchTargetRequest++;
       }
@@ -1750,7 +1837,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       }
     });
     await _persistMessages();
-    if (mounted) _showMessage('已删除，记忆与回应偏好已保留');
+    if (!mounted) return;
+    final count = orderedTargetIds.length;
+    _showMessage(
+      count == 1
+          ? '已删除，记忆与回应偏好已保留'
+          : '已删除 $count 条，记忆与回应偏好已保留',
+    );
+  }
+
+  Future<void> _deleteSelectedMessages() async {
+    final targets = Set<String>.from(_selectedMessageIds);
+    if (targets.isEmpty) return;
+    if (!await _confirmMessageDeletion(targets.length)) return;
+    await _deleteMessages(targets);
+  }
+
+  Future<void> _deleteMessage(int messageIndex) async {
+    if (_isBusy || messageIndex < 0 || messageIndex >= _messages.length) {
+      return;
+    }
+    final target = _messages[messageIndex];
+    if (target.author == MessageAuthor.system) return;
+    if (!await _confirmMessageDeletion(1)) return;
+    await _deleteMessages({target.id});
   }
 
   Future<void> _sendFromUserMessage(int messageIndex) async {
@@ -2975,7 +3085,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_checkingProactiveMessage || _loading || _characters.isEmpty) {
       return;
     }
-    if (_isBusy) {
+    if (_isBusy || _messageSelectionMode) {
       _proactiveTimer?.cancel();
       _proactiveTimer = Timer(
         const Duration(seconds: 30),
@@ -3247,119 +3357,170 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onAppSettings: _openAppSettings,
         ),
         appBar: AppBar(
-          leading: IconButton(
-            tooltip: '会话',
-            onPressed: () {
-              final scaffold = _scaffoldKey.currentState;
-              if (scaffold == null) return;
-              scaffold.openDrawer();
-            },
-            icon: const Icon(Icons.menu_rounded),
-          ),
-          titleSpacing: 2,
-          title: InkWell(
-            key: const ValueKey('chat-character-switch'),
-            onTap: _loading ? null : _showCharacterPicker,
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 3),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  CircleAvatar(
-                    radius: 17,
-                    backgroundColor: Theme.of(context)
-                        .colorScheme
-                        .secondaryContainer,
-                    child: isGroup
-                        ? const Icon(Icons.groups_2_outlined, size: 19)
-                        : Text(
-                            _profile.name.isEmpty
-                                ? '林'
-                                : _profile.name.characters.first,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+          leading: _messageSelectionMode
+              ? IconButton(
+                  tooltip: '退出多选',
+                  onPressed: _cancelMessageSelection,
+                  icon: const Icon(Icons.close_rounded),
+                )
+              : IconButton(
+                  tooltip: '会话',
+                  onPressed: () {
+                    final scaffold = _scaffoldKey.currentState;
+                    if (scaffold == null) return;
+                    scaffold.openDrawer();
+                  },
+                  icon: const Icon(Icons.menu_rounded),
+                ),
+          titleSpacing: _messageSelectionMode ? 0 : 2,
+          title: _messageSelectionMode
+              ? Text(
+                  '已选择 ${_selectedMessageIds.length} 条',
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
                   ),
-                  const SizedBox(width: 9),
-                  Flexible(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          headerTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        AnimatedSwitcher(
-                          duration: const Duration(milliseconds: 160),
-                          switchInCurve: Curves.easeOutCubic,
-                          switchOutCurve: Curves.easeInCubic,
-                          child: characterStatus.isEmpty
-                              ? const SizedBox.shrink()
-                              : Text(
-                                  characterStatus,
-                                  key: ValueKey(characterStatus),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w400,
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(Icons.expand_more_rounded, size: 18),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: _showChatModelPicker,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 40),
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 96),
-                child: Row(
+                )
+              : Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Flexible(
-                      child: Text(
-                        _selectedProvider?.selectedModel ?? '选择模型',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
+                      child: InkWell(
+                        key: const ValueKey('chat-character-edit'),
+                        onTap: _loading ? null : _editCharacter,
+                        borderRadius: BorderRadius.circular(12),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 3,
+                            vertical: 3,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              CircleAvatar(
+                                radius: 17,
+                                backgroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .secondaryContainer,
+                                child: isGroup
+                                    ? const Icon(
+                                        Icons.groups_2_outlined,
+                                        size: 19,
+                                      )
+                                    : Text(
+                                        _profile.name.isEmpty
+                                            ? '林'
+                                            : _profile.name.characters.first,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                              ),
+                              const SizedBox(width: 9),
+                              Flexible(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      headerTitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    AnimatedSwitcher(
+                                      duration: const Duration(
+                                        milliseconds: 160,
+                                      ),
+                                      switchInCurve: Curves.easeOutCubic,
+                                      switchOutCurve: Curves.easeInCubic,
+                                      child: characterStatus.isEmpty
+                                          ? const SizedBox.shrink()
+                                          : Text(
+                                              characterStatus,
+                                              key: ValueKey(characterStatus),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSurfaceVariant,
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w400,
+                                              ),
+                                            ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                    const SizedBox(width: 2),
-                    const Icon(Icons.expand_more_rounded, size: 16),
+                    IconButton(
+                      key: const ValueKey('chat-character-switch'),
+                      tooltip: '切换角色',
+                      onPressed: _loading ? null : _showCharacterPicker,
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.expand_more_rounded, size: 19),
+                    ),
                   ],
                 ),
+          actions: [
+            if (_messageSelectionMode) ...[
+              IconButton(
+                tooltip: '全选或取消全选',
+                onPressed: _toggleSelectAllVisibleMessages,
+                icon: const Icon(Icons.select_all_rounded),
               ),
-            ),
-            IconButton(
-              tooltip: isGroup ? '群聊角色设置' : '角色设置',
-              onPressed: _loading ? null : _editCharacter,
-              icon: const Icon(Icons.tune_rounded, size: 21),
-            ),
+              IconButton(
+                tooltip: '删除选中消息',
+                onPressed: _selectedMessageIds.isEmpty
+                    ? null
+                    : _deleteSelectedMessages,
+                icon: const Icon(Icons.delete_outline_rounded),
+              ),
+            ] else ...[
+              TextButton(
+                onPressed: _showChatModelPicker,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(0, 40),
+                ),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 96),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          _selectedProvider?.selectedModel ?? '选择模型',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      const Icon(Icons.expand_more_rounded, size: 16),
+                    ],
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '多选聊天记录',
+                onPressed: _loading || _isBusy
+                    ? null
+                    : _startMessageSelection,
+                icon: const Icon(Icons.checklist_rounded, size: 21),
+              ),
+            ],
           ],
         ),
         body: ChatViewport(
@@ -3455,13 +3616,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             styleExtractionPending: _styleExtractionPending,
                             styleExtractionLearned: _styleExtractionLearned,
                             onRetryWithModel: _retryReply,
+                            selectionMode: _messageSelectionMode,
+                            selectedMessageIds: _selectedMessageIds,
+                            onToggleSelection: _toggleMessageSelection,
                           ),
                         ),
                   ),
                 ),
                 ChatComposer(
                   controller: _controller,
-                  enabled: !_loading && _currentConversation != null,
+                  enabled: !_loading &&
+                      _currentConversation != null &&
+                      !_messageSelectionMode,
                   generating: _isBusy,
                   onSend: _send,
                   onStop: _stopGenerating,
