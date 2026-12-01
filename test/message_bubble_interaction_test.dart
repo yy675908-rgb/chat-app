@@ -108,19 +108,22 @@ void main() {
     final retry = tester.getTopLeft(find.byTooltip('选择模型重新生成'));
     final previous = tester.getTopLeft(find.byTooltip('上一版'));
     final copyX = tester.getTopLeft(find.byTooltip('复制')).dx;
-    final actionY = [
-      previous.dy,
-      tester.getTopLeft(find.byTooltip('复制')).dy,
-      tester.getTopLeft(find.byTooltip('收藏')).dy,
-      tester.getTopLeft(find.byTooltip('学习这条回复风格')).dy,
-      tester.getTopLeft(find.byTooltip('删除消息')).dy,
+    final retryCenterY = tester
+        .getCenter(find.byTooltip('选择模型重新生成'))
+        .dy;
+    final actionCenterY = [
+      tester.getCenter(find.byTooltip('上一版')).dy,
+      tester.getCenter(find.byTooltip('复制')).dy,
+      tester.getCenter(find.byTooltip('收藏')).dy,
+      tester.getCenter(find.byTooltip('学习这条回复风格')).dy,
+      tester.getCenter(find.byTooltip('删除消息')).dy,
     ];
 
     expect(editY, lessThan(retry.dy));
     expect(retry.dx, lessThan(previous.dx));
     expect(retry.dx, lessThan(copyX));
-    for (final y in actionY) {
-      expect(y, closeTo(retry.dy, 0.1));
+    for (final y in actionCenterY) {
+      expect(y, closeTo(retryCenterY, 0.1));
     }
   });
 }
