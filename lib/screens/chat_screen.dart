@@ -99,8 +99,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _streamRevision = ValueNotifier<int>(0);
   String? _searchTargetMessageId;
   int _searchTargetRequest = 0;
-  bool _messageSelectionMode = false;
-  final Set<String> _selectedMessageIds = {};
   bool _checkingProactiveMessage = false;
   Timer? _proactiveTimer;
   Future<void> _persistQueue = Future<void>.value();
@@ -114,8 +112,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     _controller.clear();
     _searchTargetMessageId = null;
     _searchTargetRequest++;
-    _messageSelectionMode = false;
-    _selectedMessageIds.clear();
     _pointerHoldingMessages = false;
     _followStreamingOutput = true;
   }
@@ -440,40 +436,88 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-    await _waitForPendingPersistence();
-    final affectedCharacterIds = conversation.isGroup
-        ? conversation.participantIds
-        : <String>[conversation.characterId];
-    await _chatStore.clearConversationTransientState(
-      conversationId: conversation.id,
-      characterIds: affectedCharacterIds,
-    );
-    await _reloadRelationshipState();
-    await _chatStore.deleteConversation(conversation.id);
-    final remaining = _conversations
-        .where((item) => item.id != conversation.id)
+    await _deleteConversationRecords([conversation]);
+  }
+
+  Future<bool> _deleteSelectedConversations(
+    List<Conversation> conversations,
+  ) async {
+    if (conversations.isEmpty) return false;
+    if (!await _stopBusyWorkBeforeNavigation() || !mounted) return false;
+    final liveIds = _conversations.map((item) => item.id).toSet();
+    final targets = conversations
+        .where((item) => liveIds.contains(item.id))
         .toList();
+    if (targets.isEmpty) return false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('删除选中的 ${targets.length} 个对话？'),
+        content: const Text(
+          '这些对话及其中的聊天记录将被删除，且无法恢复。共同记忆和回应偏好会保留。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return false;
+    await _deleteConversationRecords(targets);
+    if (mounted) {
+      _showMessage('已删除 ${targets.length} 个对话，记忆与回应偏好已保留');
+    }
+    return true;
+  }
+
+  Future<void> _deleteConversationRecords(
+    Iterable<Conversation> conversations,
+  ) async {
+    final targetIds = conversations.map((item) => item.id).toSet();
+    if (targetIds.isEmpty) return;
+    final targets = _conversations
+        .where((item) => targetIds.contains(item.id))
+        .toList();
+    if (targets.isEmpty) return;
+
+    await _waitForPendingPersistence();
+    for (final conversation in targets) {
+      final affectedCharacterIds = conversation.isGroup
+          ? conversation.participantIds
+          : <String>[conversation.characterId];
+      await _chatStore.clearConversationTransientState(
+        conversationId: conversation.id,
+        characterIds: affectedCharacterIds,
+      );
+      await _chatStore.deleteConversation(conversation.id);
+    }
+    await _reloadRelationshipState();
+    final remaining = _conversations
+        .where((item) => !targetIds.contains(item.id))
+        .toList();
+    await _saveScopedConversations(remaining);
+    if (!mounted) return;
+
     if (remaining.isEmpty) {
-      if (_groupScope) {
-        await _chatStore.saveGroupConversations(const []);
-        if (!mounted) return;
-        setState(() {
-          _conversations = const [];
-          _currentConversation = null;
-          _messages = const [];
-          _characterMoods = {};
-          _characterMood = '';
-          _resetConversationUiState();
-        });
-        return;
-      }
-      if (!mounted) return;
-      setState(() => _conversations = const []);
-      await _newConversation();
+      setState(() {
+        _conversations = const [];
+        _currentConversation = null;
+        _messages = const [];
+        _characterMoods = {};
+        _characterMood = '';
+        _resetConversationUiState();
+      });
+      if (!_groupScope) await _newConversation();
       return;
     }
-    await _saveScopedConversations(remaining);
-    if (_currentConversation?.id == conversation.id) {
+
+    if (targetIds.contains(_currentConversation?.id)) {
       final next = remaining.first;
       final messages = await _messagesWithGreeting(
         next.id,
@@ -490,7 +534,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _messages = messages;
         _resetConversationUiState();
       });
-    } else if (mounted) {
+    } else {
       setState(() => _conversations = remaining);
     }
   }
@@ -520,42 +564,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-    await _waitForPendingPersistence();
-    final targets = List<Conversation>.from(_conversations);
-    for (final conversation in targets) {
-      final affectedCharacterIds = conversation.isGroup
-          ? conversation.participantIds
-          : <String>[conversation.characterId];
-      await _chatStore.clearConversationTransientState(
-        conversationId: conversation.id,
-        characterIds: affectedCharacterIds,
-      );
-      await _chatStore.deleteConversation(conversation.id);
-    }
-    await _reloadRelationshipState();
-    if (!mounted) return;
-    if (_groupScope) {
-      await _chatStore.saveGroupConversations(const []);
-      if (!mounted) return;
-      setState(() {
-        _conversations = const [];
-        _currentConversation = null;
-        _messages = const [];
-        _characterMoods = {};
-        _characterMood = '';
-        _resetConversationUiState();
-      });
-      return;
-    }
-    setState(() {
-      _conversations = const [];
-      _currentConversation = null;
-      _messages = const [];
-      _characterMoods = {};
-      _characterMood = '';
-      _resetConversationUiState();
-    });
-    await _newConversation();
+    await _deleteConversationRecords(List<Conversation>.from(_conversations));
   }
 
   Future<void> _reloadRelationshipState() async {
@@ -1670,62 +1679,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     await _persistMessages();
   }
 
-  void _startMessageSelection() {
-    if (_isBusy || _currentConversation == null) return;
-    final selectable = _visibleMessageIndices.any(
-      (index) => _messages[index].author != MessageAuthor.system,
-    );
-    if (!selectable) {
-      _showMessage('当前没有可选择的聊天记录');
-      return;
-    }
-    FocusManager.instance.primaryFocus?.unfocus();
-    setState(() {
-      _messageSelectionMode = true;
-      _selectedMessageIds.clear();
-    });
-  }
-
-  void _cancelMessageSelection() {
-    if (!_messageSelectionMode) return;
-    setState(() {
-      _messageSelectionMode = false;
-      _selectedMessageIds.clear();
-    });
-  }
-
-  void _toggleMessageSelection(int messageIndex) {
-    if (!_messageSelectionMode ||
-        messageIndex < 0 ||
-        messageIndex >= _messages.length) {
-      return;
-    }
-    final message = _messages[messageIndex];
-    if (message.author == MessageAuthor.system) return;
-    setState(() {
-      if (!_selectedMessageIds.add(message.id)) {
-        _selectedMessageIds.remove(message.id);
-      }
-    });
-  }
-
-  void _toggleSelectAllVisibleMessages() {
-    final visibleIds = <String>{
-      for (final index in _visibleMessageIndices)
-        if (_messages[index].author != MessageAuthor.system)
-          _messages[index].id,
-    };
-    if (visibleIds.isEmpty) return;
-    final allSelected = visibleIds.every(_selectedMessageIds.contains);
-    setState(() {
-      if (allSelected) {
-        _selectedMessageIds.removeAll(visibleIds);
-      } else {
-        _selectedMessageIds.addAll(visibleIds);
-      }
-    });
-  }
-
   Future<bool> _confirmMessageDeletion(int count) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1805,8 +1758,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final removedIds = orderedTargetIds.toSet();
     setState(() {
       _messages = nextMessages;
-      _messageSelectionMode = false;
-      _selectedMessageIds.clear();
       _styleExtractionPending.removeWhere(
         (key) => removedIds.any((id) => key.startsWith('$id/')),
       );
@@ -1844,13 +1795,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           ? '已删除，记忆与回应偏好已保留'
           : '已删除 $count 条，记忆与回应偏好已保留',
     );
-  }
-
-  Future<void> _deleteSelectedMessages() async {
-    final targets = Set<String>.from(_selectedMessageIds);
-    if (targets.isEmpty) return;
-    if (!await _confirmMessageDeletion(targets.length)) return;
-    await _deleteMessages(targets);
   }
 
   Future<void> _deleteMessage(int messageIndex) async {
@@ -3085,7 +3029,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (_checkingProactiveMessage || _loading || _characters.isEmpty) {
       return;
     }
-    if (_isBusy || _messageSelectionMode) {
+    if (_isBusy) {
       _proactiveTimer?.cancel();
       _proactiveTimer = Timer(
         const Duration(seconds: 30),
@@ -3347,6 +3291,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onClearAll: _clearAllConversations,
           onSelect: _selectConversation,
           onDelete: _deleteConversation,
+          onDeleteSelected: _deleteSelectedConversations,
           onRename: _renameConversation,
           onCharacterPicker: _showCharacterPicker,
           onIntimacyChanged: _saveUserIntimacy,
@@ -3357,170 +3302,129 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           onAppSettings: _openAppSettings,
         ),
         appBar: AppBar(
-          leading: _messageSelectionMode
-              ? IconButton(
-                  tooltip: '退出多选',
-                  onPressed: _cancelMessageSelection,
-                  icon: const Icon(Icons.close_rounded),
-                )
-              : IconButton(
-                  tooltip: '会话',
-                  onPressed: () {
-                    final scaffold = _scaffoldKey.currentState;
-                    if (scaffold == null) return;
-                    scaffold.openDrawer();
-                  },
-                  icon: const Icon(Icons.menu_rounded),
-                ),
-          titleSpacing: _messageSelectionMode ? 0 : 2,
-          title: _messageSelectionMode
-              ? Text(
-                  '已选择 ${_selectedMessageIds.length} 条',
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                )
-              : Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: InkWell(
-                        key: const ValueKey('chat-character-edit'),
-                        onTap: _loading ? null : _editCharacter,
-                        borderRadius: BorderRadius.circular(12),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 3,
-                            vertical: 3,
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
+          leading: IconButton(
+            tooltip: '会话',
+            onPressed: () {
+              final scaffold = _scaffoldKey.currentState;
+              if (scaffold == null) return;
+              scaffold.openDrawer();
+            },
+            icon: const Icon(Icons.menu_rounded),
+          ),
+          titleSpacing: 2,
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: InkWell(
+                  key: const ValueKey('chat-character-edit'),
+                  onTap: _loading ? null : _editCharacter,
+                  borderRadius: BorderRadius.circular(12),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 3,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircleAvatar(
+                          radius: 17,
+                          backgroundColor: Theme.of(context)
+                              .colorScheme
+                              .secondaryContainer,
+                          child: isGroup
+                              ? const Icon(Icons.groups_2_outlined, size: 19)
+                              : Text(
+                                  _profile.name.isEmpty
+                                      ? '林'
+                                      : _profile.name.characters.first,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                        ),
+                        const SizedBox(width: 9),
+                        Flexible(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              CircleAvatar(
-                                radius: 17,
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .secondaryContainer,
-                                child: isGroup
-                                    ? const Icon(
-                                        Icons.groups_2_outlined,
-                                        size: 19,
-                                      )
+                              Text(
+                                headerTitle,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 160),
+                                switchInCurve: Curves.easeOutCubic,
+                                switchOutCurve: Curves.easeInCubic,
+                                child: characterStatus.isEmpty
+                                    ? const SizedBox.shrink()
                                     : Text(
-                                        _profile.name.isEmpty
-                                            ? '林'
-                                            : _profile.name.characters.first,
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w600,
+                                        characterStatus,
+                                        key: ValueKey(characterStatus),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .onSurfaceVariant,
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w400,
                                         ),
                                       ),
-                              ),
-                              const SizedBox(width: 9),
-                              Flexible(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      headerTitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    AnimatedSwitcher(
-                                      duration: const Duration(
-                                        milliseconds: 160,
-                                      ),
-                                      switchInCurve: Curves.easeOutCubic,
-                                      switchOutCurve: Curves.easeInCubic,
-                                      child: characterStatus.isEmpty
-                                          ? const SizedBox.shrink()
-                                          : Text(
-                                              characterStatus,
-                                              key: ValueKey(characterStatus),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: TextStyle(
-                                                color: Theme.of(context)
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w400,
-                                              ),
-                                            ),
-                                    ),
-                                  ],
-                                ),
                               ),
                             ],
                           ),
                         ),
-                      ),
+                      ],
                     ),
-                    IconButton(
-                      key: const ValueKey('chat-character-switch'),
-                      tooltip: '切换角色',
-                      onPressed: _loading ? null : _showCharacterPicker,
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.expand_more_rounded, size: 19),
-                    ),
-                  ],
-                ),
-          actions: [
-            if (_messageSelectionMode) ...[
-              IconButton(
-                tooltip: '全选或取消全选',
-                onPressed: _toggleSelectAllVisibleMessages,
-                icon: const Icon(Icons.select_all_rounded),
-              ),
-              IconButton(
-                tooltip: '删除选中消息',
-                onPressed: _selectedMessageIds.isEmpty
-                    ? null
-                    : _deleteSelectedMessages,
-                icon: const Icon(Icons.delete_outline_rounded),
-              ),
-            ] else ...[
-              TextButton(
-                onPressed: _showChatModelPicker,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: const Size(0, 40),
-                ),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 96),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _selectedProvider?.selectedModel ?? '选择模型',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      const Icon(Icons.expand_more_rounded, size: 16),
-                    ],
                   ),
                 ),
               ),
               IconButton(
-                tooltip: '多选聊天记录',
-                onPressed: _loading || _isBusy
-                    ? null
-                    : _startMessageSelection,
-                icon: const Icon(Icons.checklist_rounded, size: 21),
+                key: const ValueKey('chat-character-switch'),
+                tooltip: '切换角色',
+                onPressed: _loading ? null : _showCharacterPicker,
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.expand_more_rounded, size: 19),
               ),
             ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: _showChatModelPicker,
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 40),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 96),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        _selectedProvider?.selectedModel ?? '选择模型',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    const Icon(Icons.expand_more_rounded, size: 16),
+                  ],
+                ),
+              ),
+            ),
           ],
         ),
         body: ChatViewport(
@@ -3616,18 +3520,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             styleExtractionPending: _styleExtractionPending,
                             styleExtractionLearned: _styleExtractionLearned,
                             onRetryWithModel: _retryReply,
-                            selectionMode: _messageSelectionMode,
-                            selectedMessageIds: _selectedMessageIds,
-                            onToggleSelection: _toggleMessageSelection,
                           ),
                         ),
                   ),
                 ),
                 ChatComposer(
                   controller: _controller,
-                  enabled: !_loading &&
-                      _currentConversation != null &&
-                      !_messageSelectionMode,
+                  enabled: !_loading && _currentConversation != null,
                   generating: _isBusy,
                   onSend: _send,
                   onStop: _stopGenerating,
