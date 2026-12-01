@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:character_chat_app/models/character_profile.dart';
 import 'package:character_chat_app/models/chat_message.dart';
+import 'package:character_chat_app/models/conversation.dart';
 import 'package:character_chat_app/models/provider_profile.dart';
 import 'package:character_chat_app/models/world_book_entry.dart';
 import 'package:character_chat_app/screens/chat_screen.dart';
@@ -253,77 +254,77 @@ void main() {
     );
   });
 
-  testWidgets('multiple selected messages delete together and keep memory', (
+  testWidgets('long press selects conversations for batch deletion', (
     tester,
   ) async {
     final store = ChatStore();
-    final conversation =
-        (await store.loadConversations(characterId: 'character-lin')).first;
     final now = DateTime.utc(2026, 11, 30, 13);
-    await store.saveMessages(conversation.id, [
-      ChatMessage(
-        id: 'greeting',
-        author: MessageAuthor.character,
-        text: '你好',
-        sentAt: now,
-        speakerCharacterId: 'character-lin',
+    final conversations = [
+      Conversation(
+        id: 'conversation-delete-a',
+        characterId: 'character-lin',
+        title: '第一段对话',
+        createdAt: now,
+        updatedAt: now,
       ),
-      ChatMessage(
-        id: 'delete-a',
-        author: MessageAuthor.user,
-        text: '删除第一条',
-        sentAt: now.add(const Duration(minutes: 1)),
+      Conversation(
+        id: 'conversation-delete-b',
+        characterId: 'character-lin',
+        title: '第二段对话',
+        createdAt: now.subtract(const Duration(minutes: 1)),
+        updatedAt: now.subtract(const Duration(minutes: 1)),
       ),
-      ChatMessage(
-        id: 'delete-b',
-        author: MessageAuthor.character,
-        text: '删除第二条',
-        sentAt: now.add(const Duration(minutes: 2)),
-        speakerCharacterId: 'character-lin',
+      Conversation(
+        id: 'conversation-keep',
+        characterId: 'character-lin',
+        title: '保留的对话',
+        createdAt: now.subtract(const Duration(minutes: 2)),
+        updatedAt: now.subtract(const Duration(minutes: 2)),
       ),
-      ChatMessage(
-        id: 'keep-c',
-        author: MessageAuthor.user,
-        text: '保留这一条',
-        sentAt: now.add(const Duration(minutes: 3)),
-      ),
-    ]);
+    ];
+    await store.saveConversations(
+      conversations,
+      characterId: 'character-lin',
+    );
     await store.addMemory(
       '批量删除后仍保留的记忆',
       characterId: 'character-lin',
-      sourceConversationId: conversation.id,
+      sourceConversationId: conversations.first.id,
     );
     await store.addStylePreference(
       '批量删除后仍保留的偏好',
-      sourceConversationId: conversation.id,
+      sourceConversationId: conversations.first.id,
       sourceCharacterId: 'character-lin',
     );
 
     await openChat(tester, <_ControlledReply>[]);
-    await tester.tap(find.byTooltip('多选聊天记录'));
+    await tester.tap(find.byTooltip('会话'));
     await tester.pumpAndSettle();
-    expect(find.text('已选择 0 条'), findsOneWidget);
+    expect(find.text('最近对话'), findsOneWidget);
 
-    await tester.tap(find.byKey(const ValueKey('message-select-delete-a')));
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('message-select-delete-b')));
-    await tester.pump();
-    expect(find.text('已选择 2 条'), findsOneWidget);
-
-    await tester.tap(find.byTooltip('删除选中消息'));
+    await tester.longPress(find.text('第一段对话'));
     await tester.pumpAndSettle();
-    expect(find.text('删除选中的 2 条消息？'), findsOneWidget);
+    expect(find.text('已选择 1 个'), findsOneWidget);
+    expect(find.byTooltip('多选聊天记录'), findsNothing);
+
+    await tester.tap(find.text('第二段对话'));
+    await tester.pump();
+    expect(find.text('已选择 2 个'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('删除选中对话'));
+    await tester.pumpAndSettle();
+    expect(find.text('删除选中的 2 个对话？'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
     await tester.pumpAndSettle();
 
-    expect(find.text('删除第一条'), findsNothing);
-    expect(find.text('删除第二条'), findsNothing);
-    expect(find.text('保留这一条'), findsOneWidget);
-    final savedIds = (await store.loadMessages(
-      conversation.id,
-    )).map((message) => message.id);
-    expect(savedIds, isNot(contains('delete-a')));
-    expect(savedIds, isNot(contains('delete-b')));
+    expect(find.text('第一段对话'), findsNothing);
+    expect(find.text('第二段对话'), findsNothing);
+    expect(find.text('保留的对话'), findsOneWidget);
+    expect(
+      (await store.loadConversations(characterId: 'character-lin'))
+          .map((item) => item.id),
+      ['conversation-keep'],
+    );
     expect(await store.loadMemories(characterId: 'character-lin'), [
       '批量删除后仍保留的记忆',
     ]);

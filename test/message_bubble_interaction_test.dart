@@ -1,6 +1,7 @@
 import 'package:character_chat_app/models/chat_message.dart';
 import 'package:character_chat_app/widgets/message_bubble.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -42,14 +43,16 @@ void main() {
     ),
   );
 
-  testWidgets('edit moves to the upper left and style progress stays visible', (
-    tester,
-  ) async {
-    await tester.pumpWidget(view(pending: true));
-    expect(
-      tester.getTopLeft(find.byTooltip('编辑')).dy,
-      lessThan(tester.getTopLeft(find.byTooltip('复制')).dy),
-    );
+  testWidgets('edit aligns with the reply body below reasoning', (tester) async {
+    final withReasoning = reply.copyWith(reasoning: '先梳理上下文。');
+    await tester.pumpWidget(view(message: withReasoning, pending: true));
+
+    final editTop = tester.getTopLeft(find.byTooltip('编辑')).dy;
+    final replyTop = tester.getTopLeft(find.byType(MarkdownBody)).dy;
+    final reasoningBottom = tester.getBottomLeft(find.byType(ExpansionTile)).dy;
+    expect(editTop, closeTo(replyTop, 0.1));
+    expect(editTop, greaterThan(reasoningBottom));
+
     final pendingButton = find.byTooltip('正在提炼回应偏好');
     expect(pendingButton, findsOneWidget);
     expect(

@@ -34,9 +34,6 @@ class ChatMessageList extends StatefulWidget {
     this.styleExtractionPending = const {},
     this.styleExtractionLearned = const {},
     required this.onRetryWithModel,
-    this.selectionMode = false,
-    this.selectedMessageIds = const {},
-    this.onToggleSelection,
   });
 
   final ScrollController controller;
@@ -64,9 +61,6 @@ class ChatMessageList extends StatefulWidget {
   final Set<String> styleExtractionLearned;
   final Future<void> Function(int index, RetryModelOption option)
   onRetryWithModel;
-  final bool selectionMode;
-  final Set<String> selectedMessageIds;
-  final ValueChanged<int>? onToggleSelection;
 
   @override
   State<ChatMessageList> createState() => _ChatMessageListState();
@@ -327,9 +321,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
                   final index = widget.visibleMessageIndices[visibleIndex];
                   final message = widget.messages[index];
                   final isHighlighted = message.id == _highlightedMessageId;
-                  final isSelected = widget.selectedMessageIds.contains(
-                    message.id,
-                  );
                   final key = _keyFor(message.id);
 
                   final speaker = widget.speakerName(message);
@@ -351,8 +342,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
                     widget.activeRetryIndex != null,
                     stylePending,
                     styleLearned,
-                    widget.selectionMode,
-                    isSelected,
                   );
                   final cached = _bubbleCache[message.id];
                   Widget child;
@@ -369,19 +358,17 @@ class _ChatMessageListState extends State<ChatMessageList> {
                     final isActiveReply =
                         widget.generating && message.id == widget.activeReplyId;
                     final canUseCharacterActions =
-                        !widget.selectionMode &&
                         message.author == MessageAuthor.character &&
                         message.text.isNotEmpty &&
                         !isActiveReply;
                     final canEdit =
-                        !widget.selectionMode &&
                         message.author != MessageAuthor.system &&
                         message.text.isNotEmpty &&
                         !isActiveReply;
-                    final showActions = !widget.selectionMode &&
-                        (message.author == MessageAuthor.character
+                    final showActions =
+                        message.author == MessageAuthor.character
                             ? message.text.isNotEmpty && !isActiveReply
-                            : canEdit);
+                            : canEdit;
                     child = MessageBubble(
                       message: message,
                       characterName: widget.speakerName(message),
@@ -431,49 +418,16 @@ class _ChatMessageListState extends State<ChatMessageList> {
                   final anchoredChild = Container(
                     key: key,
                     decoration: BoxDecoration(
-                      color: isSelected
-                          ? scheme.primaryContainer.withValues(alpha: 0.34)
-                          : isHighlighted
+                      color: isHighlighted
                           ? scheme.primaryContainer.withValues(alpha: 0.42)
                           : Colors.transparent,
                       borderRadius: BorderRadius.circular(16),
                     ),
                     child: child,
                   );
-                  final selectableChild = widget.selectionMode &&
-                          message.author != MessageAuthor.system
-                      ? Material(
-                          color: Colors.transparent,
-                          child: InkWell(
-                            onTap: widget.onToggleSelection == null
-                                ? null
-                                : () => widget.onToggleSelection!(index),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              children: [
-                                SizedBox(
-                                  width: 42,
-                                  child: Checkbox(
-                                    key: ValueKey<String>(
-                                      'message-select-${message.id}',
-                                    ),
-                                    value: isSelected,
-                                    onChanged: widget.onToggleSelection == null
-                                        ? null
-                                        : (_) =>
-                                              widget.onToggleSelection!(index),
-                                  ),
-                                ),
-                                Expanded(child: anchoredChild),
-                              ],
-                            ),
-                          ),
-                        )
-                      : anchoredChild;
                   return KeyedSubtree(
                     key: ValueKey<String>('chat-message-${message.id}'),
-                    child: selectableChild,
+                    child: anchoredChild,
                   );
                 },
               ),
