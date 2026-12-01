@@ -12,6 +12,7 @@ void main() {
   );
 
   Widget view({
+    ChatMessage? message,
     bool pending = false,
     bool learned = false,
     VoidCallback? onDelete,
@@ -19,7 +20,7 @@ void main() {
   }) => MaterialApp(
     home: Scaffold(
       body: MessageBubble(
-        message: reply,
+        message: message ?? reply,
         characterName: '阿野',
         showActions: true,
         onEdit: () {},
@@ -41,13 +42,13 @@ void main() {
     ),
   );
 
-  testWidgets('edit is first and style extraction shows immediate progress', (
+  testWidgets('edit moves to the upper left and style progress stays visible', (
     tester,
   ) async {
     await tester.pumpWidget(view(pending: true));
     expect(
-      tester.getTopLeft(find.byIcon(Icons.edit_outlined)).dx,
-      lessThan(tester.getTopLeft(find.byIcon(Icons.copy_rounded)).dx),
+      tester.getTopLeft(find.byTooltip('编辑')).dy,
+      lessThan(tester.getTopLeft(find.byTooltip('复制')).dy),
     );
     final pendingButton = find.byTooltip('正在提炼回应偏好');
     expect(pendingButton, findsOneWidget);
@@ -79,15 +80,50 @@ void main() {
     expect(deleted, isTrue);
   });
 
-  testWidgets('regenerate sits immediately after edit', (tester) async {
-    await tester.pumpWidget(view(withRetry: true));
+  testWidgets('assistant actions stay on one row with regenerate first', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(240, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final withVariants = reply
+        .addVariant(
+          ReplyVariant(
+            id: 'variant-2',
+            text: '第二版',
+            generatedAt: DateTime.utc(2026, 1, 1, 0, 1),
+          ),
+        )
+        .addVariant(
+          ReplyVariant(
+            id: 'variant-3',
+            text: '第三版',
+            generatedAt: DateTime.utc(2026, 1, 1, 0, 2),
+          ),
+        );
+    await tester.pumpWidget(
+      view(message: withVariants, withRetry: true, onDelete: () {}),
+    );
 
-    final editX = tester.getTopLeft(find.byTooltip('编辑')).dx;
-    final retryX = tester
-        .getTopLeft(find.byTooltip('选择模型重新生成'))
-        .dx;
+    final editY = tester.getTopLeft(find.byTooltip('编辑')).dy;
+    final retry = tester.getTopLeft(find.byTooltip('选择模型重新生成'));
+    final previous = tester.getTopLeft(find.byTooltip('上一版'));
     final copyX = tester.getTopLeft(find.byTooltip('复制')).dx;
-    expect(retryX, greaterThan(editX));
-    expect(retryX, lessThan(copyX));
+    final retryCenterY = tester
+        .getCenter(find.byTooltip('选择模型重新生成'))
+        .dy;
+    final actionCenterY = [
+      tester.getCenter(find.byTooltip('上一版')).dy,
+      tester.getCenter(find.byTooltip('复制')).dy,
+      tester.getCenter(find.byTooltip('收藏')).dy,
+      tester.getCenter(find.byTooltip('学习这条回复风格')).dy,
+      tester.getCenter(find.byTooltip('删除消息')).dy,
+    ];
+
+    expect(editY, lessThan(retry.dy));
+    expect(retry.dx, lessThan(previous.dx));
+    expect(retry.dx, lessThan(copyX));
+    for (final y in actionCenterY) {
+      expect(y, closeTo(retryCenterY, 0.1));
+    }
   });
 }

@@ -162,32 +162,82 @@ class MessageBubble extends StatelessWidget {
       TimeOfDay.fromDateTime(message.sentAt),
       alwaysUse24HourFormat: true,
     );
+    final assistantActions = <Widget>[
+      _RetryPicker(options: retryModels, onSelected: onRetryWithModel),
+      if (message.variantCount > 1)
+        _VersionControl(
+          current: message.variantNumber,
+          total: message.variantCount,
+          onPrevious: onPreviousVariant,
+          onNext: onNextVariant,
+        ),
+      _BubbleAction(
+        tooltip: '复制',
+        icon: Icons.copy_rounded,
+        onPressed: () => _copy(context),
+      ),
+      _BubbleAction(
+        tooltip: message.isLiked ? '取消收藏' : '收藏',
+        icon: message.isLiked
+            ? Icons.favorite_rounded
+            : Icons.favorite_border_rounded,
+        selected: message.isLiked,
+        onPressed: onLike,
+      ),
+      _BubbleAction(
+        tooltip: styleExtractionPending
+            ? '正在提炼回应偏好'
+            : styleExtractionLearned
+            ? '已提炼回应偏好'
+            : '学习这条回复风格',
+        icon: Icons.auto_awesome_outlined,
+        onPressed: styleExtractionPending || styleExtractionLearned
+            ? null
+            : onLearnStyle,
+        selected: styleExtractionPending || styleExtractionLearned,
+        filled: true,
+        busy: styleExtractionPending,
+      ),
+      if (onDelete != null)
+        _BubbleAction(
+          tooltip: '删除消息',
+          icon: Icons.delete_outline_rounded,
+          onPressed: onDelete,
+        ),
+    ];
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 11, 6, 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 34,
-            height: 34,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: scheme.secondaryContainer,
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.45),
+          if (showActions && onEdit != null)
+            _BubbleAction(
+              tooltip: '编辑',
+              icon: Icons.edit_outlined,
+              onPressed: onEdit,
+            )
+          else
+            Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: scheme.secondaryContainer,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Text(
+                characterName.isEmpty ? '林' : characterName.characters.first,
+                style: TextStyle(
+                  color: scheme.onSecondaryContainer,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-            child: Text(
-              characterName.isEmpty ? '林' : characterName.characters.first,
-              style: TextStyle(
-                color: scheme.onSecondaryContainer,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
           const SizedBox(width: 11),
           Expanded(
             child: GestureDetector(
@@ -283,69 +333,27 @@ class MessageBubble extends StatelessWidget {
                     const SizedBox(height: 8),
                     _TokenUsage(message: message),
                   ],
-                  showActions
-                      ? Padding(
-                            padding: const EdgeInsets.only(top: 7),
-                            child: Wrap(
-                      spacing: 4,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        _BubbleAction(
-                          tooltip: '编辑',
-                          icon: Icons.edit_outlined,
-                          onPressed: onEdit,
+                  if (showActions)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 7),
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        primary: false,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (
+                              var index = 0;
+                              index < assistantActions.length;
+                              index++
+                            ) ...[
+                              if (index > 0) const SizedBox(width: 4),
+                              assistantActions[index],
+                            ],
+                          ],
                         ),
-                        _RetryPicker(
-                          options: retryModels,
-                          onSelected: onRetryWithModel,
-                        ),
-                        if (message.variantCount > 1)
-                          _VersionControl(
-                            current: message.variantNumber,
-                            total: message.variantCount,
-                            onPrevious: onPreviousVariant,
-                            onNext: onNextVariant,
-                          ),
-                        _BubbleAction(
-                          tooltip: '复制',
-                          icon: Icons.copy_rounded,
-                          onPressed: () => _copy(context),
-                        ),
-                        _BubbleAction(
-                          tooltip: message.isLiked ? '取消收藏' : '收藏',
-                          icon: message.isLiked
-                              ? Icons.favorite_rounded
-                              : Icons.favorite_border_rounded,
-                          selected: message.isLiked,
-                          onPressed: onLike,
-                        ),
-                        _BubbleAction(
-                          tooltip: styleExtractionPending
-                              ? '正在提炼回应偏好'
-                              : styleExtractionLearned
-                              ? '已提炼回应偏好'
-                              : '学习这条回复风格',
-                          icon: Icons.auto_awesome_outlined,
-                          onPressed:
-                              styleExtractionPending || styleExtractionLearned
-                              ? null
-                              : onLearnStyle,
-                          selected:
-                              styleExtractionPending || styleExtractionLearned,
-                          filled: true,
-                          busy: styleExtractionPending,
-                        ),
-                        if (onDelete != null)
-                          _BubbleAction(
-                            tooltip: '删除消息',
-                            icon: Icons.delete_outline_rounded,
-                            onPressed: onDelete,
-                          ),
-                      ],
+                      ),
                     ),
-                          )
-                        : const SizedBox.shrink(),
                 ],
               ),
             ),
