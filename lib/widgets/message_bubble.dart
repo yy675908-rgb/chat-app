@@ -208,157 +208,181 @@ class MessageBubble extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 11, 6, 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (showActions && onEdit != null)
-            _BubbleAction(
-              tooltip: '编辑',
-              icon: Icons.edit_outlined,
-              onPressed: onEdit,
-            )
-          else
-            Container(
-              width: 34,
-              height: 34,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: scheme.outlineVariant.withValues(alpha: 0.45),
+      child: GestureDetector(
+        onLongPress: () => _copy(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: scheme.secondaryContainer,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: scheme.outlineVariant.withValues(alpha: 0.45),
+                    ),
+                  ),
+                  child: Text(
+                    characterName.isEmpty
+                        ? '林'
+                        : characterName.characters.first,
+                    style: TextStyle(
+                      color: scheme.onSecondaryContainer,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                 ),
-              ),
-              child: Text(
-                characterName.isEmpty ? '林' : characterName.characters.first,
-                style: TextStyle(
-                  color: scheme.onSecondaryContainer,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: GestureDetector(
-              onLongPress: () => _copy(context),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Flexible(
-                        child: Text(
-                          characterName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: scheme.onSurfaceVariant,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              characterName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        time,
-                        style: TextStyle(
-                          color: scheme.onSurfaceVariant.withValues(
-                            alpha: 0.68,
+                          const SizedBox(width: 8),
+                          Text(
+                            time,
+                            style: TextStyle(
+                              color: scheme.onSurfaceVariant.withValues(
+                                alpha: 0.68,
+                              ),
+                              fontSize: 10.5,
+                            ),
                           ),
-                          fontSize: 10.5,
-                        ),
+                        ],
                       ),
+                      if (message.reasoning.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        _ReasoningPanel(
+                          key: ValueKey(
+                            'reasoning-${message.activeVariant?.id ?? message.id}',
+                          ),
+                          reasoning: message.reasoning,
+                          reasoningDurationMs: message.usedReasoningDurationMs,
+                          initiallyExpanded: reasoningInitiallyExpanded,
+                        ),
+                        const SizedBox(height: 9),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 6),
-                  if (message.reasoning.trim().isNotEmpty) ...[
-                    _ReasoningPanel(
-                      key: ValueKey(
-                        'reasoning-${message.activeVariant?.id ?? message.id}',
-                      ),
-                      reasoning: message.reasoning,
-                      reasoningDurationMs: message.usedReasoningDurationMs,
-                      initiallyExpanded: reasoningInitiallyExpanded,
-                    ),
-                    const SizedBox(height: 9),
-                  ],
-                  if (streaming)
-                    Text(
-                      message.text.isEmpty ? '正在等待回复…' : message.text,
-                      style: TextStyle(
-                        color: message.text.isEmpty
-                            ? scheme.onSurfaceVariant
-                            : scheme.onSurface,
-                        fontSize: 16,
-                        height: 1.46,
-                      ),
-                    )
-                  else
-                    MarkdownBody(
-                      data: message.text,
-                      selectable: true,
-                      styleSheet: MarkdownStyleSheet(
-                        p: TextStyle(
-                          color: scheme.onSurface,
-                          fontSize: 16,
-                          height: 1.46,
-                        ),
-                        code: TextStyle(
-                          color: scheme.onSurface,
-                          backgroundColor: scheme.surfaceContainerHighest,
-                          fontSize: 13,
-                        ),
-                        codeblockPadding: const EdgeInsets.all(12),
-                        codeblockDecoration: BoxDecoration(
-                          color: scheme.surfaceContainerHighest,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        blockquotePadding: const EdgeInsets.fromLTRB(
-                          12,
-                          7,
-                          10,
-                          7,
-                        ),
-                        blockquoteDecoration: BoxDecoration(
-                          color: scheme.surfaceContainerLow,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border(
-                            left: BorderSide(color: scheme.primary, width: 3),
+                ),
+              ],
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (showActions && onEdit != null)
+                  _BubbleAction(
+                    tooltip: '编辑',
+                    icon: Icons.edit_outlined,
+                    onPressed: onEdit,
+                  )
+                else
+                  const SizedBox(width: 34, height: 32),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (streaming)
+                        Text(
+                          message.text.isEmpty ? '正在等待回复…' : message.text,
+                          style: TextStyle(
+                            color: message.text.isEmpty
+                                ? scheme.onSurfaceVariant
+                                : scheme.onSurface,
+                            fontSize: 16,
+                            height: 1.46,
+                          ),
+                        )
+                      else
+                        MarkdownBody(
+                          data: message.text,
+                          selectable: true,
+                          styleSheet: MarkdownStyleSheet(
+                            p: TextStyle(
+                              color: scheme.onSurface,
+                              fontSize: 16,
+                              height: 1.46,
+                            ),
+                            code: TextStyle(
+                              color: scheme.onSurface,
+                              backgroundColor: scheme.surfaceContainerHighest,
+                              fontSize: 13,
+                            ),
+                            codeblockPadding: const EdgeInsets.all(12),
+                            codeblockDecoration: BoxDecoration(
+                              color: scheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            blockquotePadding: const EdgeInsets.fromLTRB(
+                              12,
+                              7,
+                              10,
+                              7,
+                            ),
+                            blockquoteDecoration: BoxDecoration(
+                              color: scheme.surfaceContainerLow,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border(
+                                left: BorderSide(
+                                  color: scheme.primary,
+                                  width: 3,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
-                  if (message.usedTotalTokens > 0) ...[
-                    const SizedBox(height: 8),
-                    _TokenUsage(message: message),
-                  ],
-                  if (showActions)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 7),
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        primary: false,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            for (
-                              var index = 0;
-                              index < assistantActions.length;
-                              index++
-                            ) ...[
-                              if (index > 0) const SizedBox(width: 4),
-                              assistantActions[index],
-                            ],
-                          ],
+                      if (message.usedTotalTokens > 0) ...[
+                        const SizedBox(height: 8),
+                        _TokenUsage(message: message),
+                      ],
+                      if (showActions)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 7),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            primary: false,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (
+                                  var index = 0;
+                                  index < assistantActions.length;
+                                  index++
+                                ) ...[
+                                  if (index > 0) const SizedBox(width: 4),
+                                  assistantActions[index],
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                ],
-              ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
