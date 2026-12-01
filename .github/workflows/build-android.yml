@@ -3,6 +3,10 @@ name: Build Android APK
 on:
   push:
     branches: [main, "agent/**"]
+  schedule:
+    # GitHub removes Actions caches that are not accessed regularly. Refresh
+    # the signing cache before that can happen so update signatures stay stable.
+    - cron: '17 3 */3 * *'
   workflow_dispatch:
 
 permissions:
@@ -53,15 +57,29 @@ jobs:
           path: /home/runner/.android/debug.keystore
           key: linjian-android-signing-v1
 
-      - name: Create signing key on first build
+      - name: Verify stable Android signing key
+        shell: bash
         run: |
-          mkdir -p /home/runner/.android
-          if [ ! -f /home/runner/.android/debug.keystore ]; then
-            keytool -genkeypair -noprompt \
-              -keystore /home/runner/.android/debug.keystore \
-              -storepass android -alias androiddebugkey -keypass android \
-              -dname "CN=Linjian,OU=Android,O=Linjian,L=Beijing,C=CN" \
-              -keyalg RSA -keysize 2048 -validity 36500
+          set -euo pipefail
+
+          keystore=/home/runner/.android/debug.keystore
+          expected_fingerprint='84:0E:67:57:8F:CB:34:68:B6:BA:40:F6:A5:64:1A:B6:21:C5:92:17:CD:40:78:65:E3:F7:62:96:6F:3D:53:A9'
+
+          if [ ! -s "$keystore" ]; then
+            echo 'Stable Android signing key is missing; refusing to create an incompatible APK.' >&2
+            exit 1
+          fi
+
+          actual_fingerprint=$(keytool \
+            -J-Duser.language=en -J-Duser.country=US \
+            -list -v -keystore "$keystore" -storepass android \
+            -alias androiddebugkey \
+            | sed -n 's/^[[:space:]]*SHA256: //p' \
+            | head -n 1)
+
+          if [ "$actual_fingerprint" != "$expected_fingerprint" ]; then
+            echo "Android signing key changed: $actual_fingerprint" >&2
+            exit 1
           fi
 
       - name: Configure release signing
