@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-android-${{ github.ref }}
@@ -157,3 +157,27 @@ jobs:
           path: build/distribution/linjian-arm64-v*.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish direct-download release
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          app_version=$(awk '/^version:/ {print $2}' pubspec.yaml)
+          app_semver="${app_version%%+*}"
+          tag="v$app_semver"
+          apk="build/distribution/linjian-arm64-v$app_semver.apk"
+
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" \
+              --clobber \
+              --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "$apk" \
+              --title "林间 $tag" \
+              --notes "Android arm64 安装包。" \
+              --repo "$GITHUB_REPOSITORY"
+          fi
