@@ -22,6 +22,7 @@ import '../services/mood_codec.dart';
 import '../services/proactive_message_coordinator.dart';
 import '../services/provider_store.dart';
 import '../services/reply_stream_accumulator.dart';
+import '../services/relationship_learning.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/chat_message_list.dart';
 import '../widgets/chat_viewport.dart';
@@ -37,7 +38,13 @@ import 'favorites_screen.dart';
 import 'memory_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.replyServiceFactory});
+  const ChatScreen({
+    super.key,
+    this.replyServiceFactory,
+    this.auxiliaryAiService = const ChatAuxiliaryAiService(),
+  });
+
+  final ChatAuxiliaryAiService auxiliaryAiService;
 
   final AiChatService Function()? replyServiceFactory;
 
@@ -52,7 +59,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   final _chatStore = ChatStore();
   final _providerStore = ProviderStore();
-  final _auxiliaryAiService = const ChatAuxiliaryAiService();
+  ChatAuxiliaryAiService get _auxiliaryAiService => widget.auxiliaryAiService;
   final _proactiveCoordinator = const ProactiveMessageCoordinator();
   final _locationService = const LocationContextService();
 
@@ -91,11 +98,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   List<ChatMessage>? _activeRetrySnapshot;
   bool _compressionPromptActive = false;
   final Map<String, int> _compressionPromptedAtCounts = {};
-  bool _memoryPromptActive = false;
+  final _suggestions = <LearningCandidate>[];
+  final _learningRequests = <String>{};
   bool _pointerHoldingMessages = false;
   bool _followStreamingOutput = true;
   bool _streamScrollScheduled = false;
   Timer? _streamRenderTimer;
+  VoidCallback? _pendingRender;
   final _streamRevision = ValueNotifier<int>(0);
   String? _searchTargetMessageId;
   int _searchTargetRequest = 0;
@@ -109,6 +118,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _generating || _evaluatingGroupIntents || _drainingReplies;
 
   void _resetConversationUiState() {
+    _suggestions.clear();
     _controller.clear();
     _searchTargetMessageId = null;
     _searchTargetRequest++;
@@ -864,7 +874,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ? text.replaceAll(RegExp(r'\s+'), ' ').trim()
         : null;
     unawaited(
-      _persistAppendedMessage(
+      _persistSingleMessage(
         userMessage,
         _messages.length - 1,
         firstMessageTitle: firstMessageTitle,
@@ -968,17 +978,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _speakerName(ChatMessage message) {
     if (message.speakerCharacterId.isEmpty) return _profile.name;
     return _characterForId(message.speakerCharacterId)?.name ?? '已删除角色';
-  }
-
-  List<ChatMessage> _historyForModel(List<ChatMessage> history) {
-    if (_currentConversation?.isGroup != true) return history;
-    return history.map((message) {
-      if (message.author == MessageAuthor.system) return message;
-      final speaker = message.author == MessageAuthor.user
-          ? '用户'
-          : _speakerName(message);
-      return message.editText('$speaker：${message.text}');
-    }).toList();
   }
 
   Future<void> _queueReply() async {
@@ -1282,9 +1281,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         locationEnabled: locationEnabled,
       );
       _locationService.markSharedWithCharacter(currentPlace);
-      recent = _historyForModel(
-        _messagesWithinBudget(contextMessages, systemPrompt),
-      );
+      final history = _messagesWithinBudget(contextMessages, systemPrompt);
+      recent = _currentConversation?.isGroup == true
+          ? ChatContextBuilder.groupHistory(history, speakingCharacter, _speakerName)
+          : history;
       service = widget.replyServiceFactory?.call() ?? AiChatService();
     } on Object catch (error) {
       if (mounted && !_cancelled) {
@@ -1501,7 +1501,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             !isRetry &&
             replyIndex >= 0 &&
             replyIndex < _messages.length) {
-          unawaited(_persistAppendedMessage(_messages[replyIndex], replyIndex));
+          unawaited(_persistSingleMessage(_messages[replyIndex], replyIndex));
         } else {
           unawaited(_persistMessages());
         }
@@ -1527,6 +1527,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _stopGenerating() {
     _replyQueued = false;
+    if (_activeRetryIndex == null) _pendingRender?.call();
     _cancelled = true;
     _cancelScheduledStreamRender();
     _activeService?.close();
@@ -1610,7 +1611,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() {
       _messages[messageIndex] = message.selectVariant(target);
     });
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
   }
 
   Future<void> _toggleLike(int messageIndex) async {
@@ -1618,7 +1619,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final original = _messages[messageIndex];
     final updated = original.toggleLike();
     setState(() => _messages[messageIndex] = updated);
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
     if (!mounted) return;
     _showMessage(updated.isLiked ? '已加入收藏' : '已取消收藏');
   }
@@ -1676,7 +1677,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     controller.dispose();
     if (value == null || value.isEmpty || value == original.text) return;
     setState(() => _messages[messageIndex] = original.editText(value));
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
   }
 
   Future<bool> _confirmMessageDeletion(int count) async {
@@ -1840,13 +1841,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
     setState(() => _styleExtractionPending.add(styleKey));
     try {
-      var userContext = '';
-      for (var index = messageIndex - 1; index >= 0; index--) {
-        if (_messages[index].author == MessageAuthor.user) {
-          userContext = _messages[index].text;
-          break;
-        }
-      }
+      final visible = _visibleMessagesFor(_messages);
+      final index = visible.indexWhere((m) => m.id == likedReply.id);
+      if (index < 0) return;
+      final userContext = visible.sublist(index > 6 ? index - 6 : 0, index)
+          .where((m) => !m.isRetracted && m.author != MessageAuthor.system)
+          .map((m) => '${m.author == MessageAuthor.user ? '用户' : _speakerName(m)}：${m.text}')
+          .join('\n');
+      bool stillVisible() => mounted &&
+          _currentConversation?.id == sourceConversationId &&
+          _visibleMessagesFor(_messages).any((m) => m.id == likedReply.id &&
+              m.activeVariant?.id == likedReply.activeVariant?.id &&
+              m.text == likedReply.text);
       final variant = likedReply.activeVariant;
       ProviderProfile? provider;
       if (variant != null && variant.providerId.isNotEmpty) {
@@ -1881,12 +1887,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         if (mounted) _showMessage('没有提炼出可复用的回应偏好');
         return;
       }
-      final conversations = await _chatStore.loadConversations();
-      if (!conversations.any((item) => item.id == sourceConversationId)) {
+      if (!stillVisible() || !mounted) return;
+      final existing = _characterStylePreferences[sourceCharacterId] ?? const <String>[];
+      if (existing.any((item) => LearningWindow.equivalent(item, rule))) {
+        _showMessage('已记过这条回应偏好');
         return;
       }
+      final approved = await _reviewLearning(
+        LearningCandidate(rule, likedReply.text, true),
+        sourceLabel: '选中的回复',
+      );
+      if (approved == null || !stillVisible()) return;
       final added = await _chatStore.addStylePreference(
-        rule,
+        approved,
         sourceConversationId: sourceConversationId,
         sourceCharacterId: sourceCharacterId,
       );
@@ -1955,7 +1968,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _persistAppendedMessage(
+  Future<void> _persistSingleMessage(
     ChatMessage message,
     int ordinal, {
     String? firstMessageTitle,
@@ -2198,12 +2211,54 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<String?> _reviewLearning(
+    LearningCandidate candidate, {
+    String sourceLabel = '你的原话',
+  }) async {
+    var value = candidate.text;
+    final label = candidate.isStyle ? '回应偏好' : '共同记忆';
+    return showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text('写入$label？'),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(sourceLabel, style: Theme.of(dialog).textTheme.labelMedium),
+            Text(candidate.evidence),
+            const SizedBox(height: 16),
+            TextFormField(
+              initialValue: value,
+              minLines: 2,
+              maxLines: 5,
+              maxLength: 80,
+              decoration: InputDecoration(labelText: '可修改的$label'),
+              onChanged: (text) => value = text.trim(),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('跳过'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, value.isEmpty ? null : value),
+            child: const Text('确认保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _maybeExtractRelationshipMemory({
     required CharacterProfile character,
     required ProviderProfile provider,
     required String apiKey,
   }) async {
-    if (!_autoMemoryEnabled || apiKey.trim().isEmpty || _memoryPromptActive) {
+    if (!_autoMemoryEnabled || apiKey.trim().isEmpty) {
       return;
     }
     final current = _currentConversation;
@@ -2213,99 +2268,89 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     final conversationId = current.id;
-    final visible = _visibleMessagesFor(_messages)
-        .where((message) => message.author != MessageAuthor.system)
-        .toList();
-    final userTurns = visible
-        .where((message) => message.author == MessageAuthor.user)
-        .length;
-    if (userTurns < 24 || userTurns % 24 != 0) return;
-    final marker = '$conversationId|$userTurns';
-    if (!_autoMemoryExtractionMarkers.add(marker)) return;
+    final visible = _visibleMessagesFor(_messages);
+    final window = LearningWindow.select(visible);
+    if (window == null) return;
     final sourceBranchKey = _currentBranchKey();
-    _memoryPromptActive = true;
-
-    final start = visible.length > 40 ? visible.length - 40 : 0;
-    final recent = visible.sublist(start);
-    final transcript = recent
-        .map((message) {
-          final speaker = message.author == MessageAuthor.user
-              ? '用户'
-              : character.name;
-          return '$speaker：${message.text}';
-        })
-        .join('\n');
-    final existing = _characterMemories[character.id] ?? const <String>[];
-    final existingText = existing.isEmpty
-        ? '无'
-        : existing.take(20).map((item) => '- $item').join('\n');
+    final marker = '$conversationId|$sourceBranchKey|${window.messages.last.id}';
+    if (!_autoMemoryExtractionMarkers.add(marker)) return;
+    _learningRequests.add(marker);
+    final existing = [
+      ...?_characterMemories[character.id],
+      ...?_characterStylePreferences[character.id],
+    ];
     try {
-      final memory = await _auxiliaryAiService.suggestRelationshipMemory(
+      final raw = await _auxiliaryAiService.suggestRelationshipMemory(
         provider: provider,
         apiKey: apiKey,
-        existingText: existingText,
-        transcript: transcript,
+        existingText: existing.isEmpty ? '无' : existing.map((v) => '- $v').join('\n'),
+        transcript: window.transcript(character.name),
       );
-      if (memory.isEmpty || !mounted) return;
-      if (_currentConversation?.id != conversationId ||
-          _currentBranchKey() != sourceBranchKey) {
+      final candidate = window.parse(raw, existing, branch: sourceBranchKey);
+      if (candidate == null || !mounted || !_autoMemoryEnabled ||
+          _currentConversation?.id != conversationId ||
+          _currentBranchKey() != sourceBranchKey ||
+          !_hasSource(candidate) ||
+          _suggestions.any((item) => LearningWindow.equivalent(item.text, candidate.text))) {
         return;
       }
-      final currentUserTurns = _visibleMessagesFor(_messages)
-          .where((message) => message.author == MessageAuthor.user)
-          .length;
-      if (currentUserTurns != userTurns) return;
-
-      final controller = TextEditingController(text: memory);
-      final approved = await showDialog<String>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('写入共同记忆？'),
-          content: TextField(
-            controller: controller,
-            onTapOutside: (_) => FocusScope.of(context).unfocus(),
-            autofocus: false,
-            minLines: 2,
-            maxLines: 5,
-            maxLength: 80,
-            decoration: const InputDecoration(
-              labelText: '准备写入的内容',
-              helperText: '可以先修改；只有确认后才会保存',
-              alignLabelWithHint: true,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('不写入'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, controller.text.trim()),
-              child: const Text('写入记忆'),
-            ),
-          ],
-        ),
-      );
-      controller.dispose();
-      final value = approved?.trim() ?? '';
-      if (value.isEmpty || !mounted) return;
-      if (_currentConversation?.id != conversationId) return;
-      final added = await _chatStore.addMemory(
-        value,
-        characterId: character.id,
-        sourceConversationId: conversationId,
-      );
-      if (!added) return;
-      final latest = await _chatStore.loadMemories(characterId: character.id);
-      if (!mounted) return;
-      setState(() {
-        _characterMemories = {..._characterMemories, character.id: latest};
-        if (_profile.id == character.id) _memories = latest;
-      });
+      setState(() => _suggestions.add(candidate));
     } on Object {
-      // Memory extraction is optional; never invalidate a successful reply.
+      // Optional extraction must not invalidate a successful reply.
     } finally {
-      _memoryPromptActive = false;
+      _learningRequests.remove(marker);
+    }
+  }
+
+  bool _hasSource(LearningCandidate candidate) =>
+      candidate.branch == _currentBranchKey() &&
+      _visibleMessagesFor(_messages).any((m) =>
+          m.id == candidate.sourceId && !m.isRetracted &&
+          m.author == MessageAuthor.user && m.text.trim() == candidate.evidence);
+
+  Future<void> _acceptSuggestion(LearningCandidate candidate) async {
+    final character = _profile;
+    final conversationId = _currentConversation?.id;
+    if (conversationId == null || !_hasSource(candidate)) {
+      return;
+    }
+    final value = await _reviewLearning(candidate);
+    if (!mounted || !_suggestions.contains(candidate)) return;
+    setState(() => _suggestions.remove(candidate));
+    if (value == null || _currentConversation?.id != conversationId ||
+        !_hasSource(candidate)) {
+      return;
+    }
+    try {
+      if (candidate.isStyle) {
+        final added = await _chatStore.addStylePreference(
+          value,
+          sourceCharacterId: character.id,
+          sourceConversationId: conversationId,
+        );
+        if (!added) return;
+        final styles = await _chatStore.loadStylePreferences(characterId: character.id);
+        if (!mounted) return;
+        setState(() {
+          _characterStylePreferences = {..._characterStylePreferences, character.id: styles};
+          if (_profile.id == character.id) _stylePreferences = styles;
+        });
+      } else {
+        final added = await _chatStore.addMemory(
+          value,
+          characterId: character.id,
+          sourceConversationId: conversationId,
+        );
+        if (!added) return;
+        final latest = await _chatStore.loadMemories(characterId: character.id);
+        if (!mounted) return;
+        setState(() {
+          _characterMemories = {..._characterMemories, character.id: latest};
+          if (_profile.id == character.id) _memories = latest;
+        });
+      }
+    } on Object {
+      if (mounted) _showMessage('保存失败，请在“记忆与世界”中重新添加');
     }
   }
 
@@ -2336,7 +2381,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _loading ||
         _isBusy ||
         _compressionPromptActive ||
-        _memoryPromptActive) {
+        _learningRequests.isNotEmpty) {
       return;
     }
     final current = _currentConversation;
@@ -2554,6 +2599,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   _reasoningExpanded = reasoningExpanded;
                   _contextTokenBudget = contextTokenBudget;
                   _autoMemoryEnabled = autoMemoryEnabled;
+                  if (!autoMemoryEnabled) _suggestions.clear();
                   _userProfile = userProfile;
                 });
               },
@@ -3206,13 +3252,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _scheduleStreamRender(VoidCallback render) {
     if (_streamRenderTimer != null) return;
+    _pendingRender = render;
     _streamRenderTimer = Timer(const Duration(milliseconds: 32), () {
       _streamRenderTimer = null;
+      _pendingRender = null;
       if (mounted) render();
     });
   }
 
   void _cancelScheduledStreamRender() {
+    _pendingRender = null;
     _streamRenderTimer?.cancel();
     _streamRenderTimer = null;
   }
@@ -3268,6 +3317,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           : '${_groupParticipants.length} 位角色')))
         : mood;
     final visibleMessageIndices = _visibleMessageIndices;
+    final suggestion = _suggestions.isEmpty
+        ? null
+        : _suggestions.where(_hasSource).firstOrNull;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlay.copyWith(
         statusBarColor: Colors.transparent,
@@ -3524,6 +3576,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         ),
                   ),
                 ),
+                if (suggestion != null)
+                  Material(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () => _acceptSuggestion(suggestion),
+                            icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                            label: Text(
+                              '${suggestion.isStyle ? '偏好' : '记忆'}待确认 · ${suggestion.text}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '跳过这条建议',
+                          onPressed: () => setState(() => _suggestions.remove(suggestion)),
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
                 ChatComposer(
                   controller: _controller,
                   enabled: !_loading && _currentConversation != null,

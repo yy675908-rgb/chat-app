@@ -70,5 +70,16 @@ void main() {
 
     expect(find.byKey(targetKey), findsOneWidget);
     expect(controller.offset, greaterThan(0));
+
+    // Navigate back after the first rows have been evicted from the cache.
+    await tester.pumpWidget(buildList(targetMessageId: 'm0', targetRequest: 2));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.byKey(const ValueKey<String>('chat-message-m0')), findsOneWidget);
+
+    // Opening a result in a different conversation mounts a fresh list.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(buildList(targetMessageId: 'm70', targetRequest: 3));
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(find.byKey(targetKey), findsOneWidget);
   });
 }

@@ -67,31 +67,51 @@ class ChatMessageList extends StatefulWidget {
 }
 
 class _ChatMessageListState extends State<ChatMessageList> {
-  final Map<String, GlobalKey> _messageKeys = {};
+  final Map<String, ({GlobalKey key, int index})> _anchors = {};
+  bool _cleanupScheduled = false;
   final Map<String, ({Object signature, Widget child})> _bubbleCache = {};
   String? _highlightedMessageId;
   int _highlightGeneration = 0;
   Timer? _highlightTimer;
   bool _pointerHolding = false;
 
-  GlobalKey _keyFor(String messageId) {
-    return _messageKeys.putIfAbsent(messageId, GlobalKey.new);
+  GlobalKey _keyFor(String id, int visibleIndex) {
+    final existing = _anchors[id];
+    if (existing != null && existing.index == visibleIndex) return existing.key;
+    final key = existing?.key ?? GlobalKey();
+    _anchors[id] = (key: key, index: visibleIndex);
+    if (!_cleanupScheduled) {
+      _cleanupScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _cleanupScheduled = false;
+        if (!mounted) return;
+        // The lazy list detaches off-screen rows after layout.
+        _anchors.removeWhere((id, anchor) => anchor.key.currentContext == null);
+        _bubbleCache.removeWhere((id, _) => !_anchors.containsKey(id));
+      });
+    }
+    return key;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.targetMessageId != null) _scheduleTarget();
+  }
+
+  void _scheduleTarget() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _locateTarget();
+    });
   }
 
   @override
   void didUpdateWidget(covariant ChatMessageList oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.messages.length < oldWidget.messages.length) {
-      final liveIds = widget.messages.map((message) => message.id).toSet();
-      _messageKeys.removeWhere((messageId, _) => !liveIds.contains(messageId));
-      _bubbleCache.removeWhere((messageId, _) => !liveIds.contains(messageId));
-    }
     if (widget.targetMessageId != null &&
         (widget.targetRequest != oldWidget.targetRequest ||
             widget.targetMessageId != oldWidget.targetMessageId)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _locateTarget();
-      });
+      _scheduleTarget();
     }
   }
 
@@ -117,8 +137,6 @@ class _ChatMessageListState extends State<ChatMessageList> {
     );
     if (targetVisibleIndex < 0) return;
 
-    final targetKey = _keyFor(targetId);
-
     for (var attempt = 0; attempt < 24; attempt++) {
       if (!mounted ||
           request != widget.targetRequest ||
@@ -126,7 +144,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
         return;
       }
 
-      final targetContext = targetKey.currentContext;
+      final targetContext = _anchors[targetId]?.key.currentContext;
       if (targetContext != null && targetContext.mounted) {
         await Scrollable.ensureVisible(
           targetContext,
@@ -145,17 +163,9 @@ class _ChatMessageListState extends State<ChatMessageList> {
       }
 
       final built = <_BuiltMessageAnchor>[];
-      for (
-        var visibleIndex = 0;
-        visibleIndex < widget.visibleMessageIndices.length;
-        visibleIndex++
-      ) {
-        final messageIndex = widget.visibleMessageIndices[visibleIndex];
-        if (messageIndex < 0 || messageIndex >= widget.messages.length) {
-          continue;
-        }
-        final messageId = widget.messages[messageIndex].id;
-        final context = _messageKeys[messageId]?.currentContext;
+      for (final anchor in _anchors.values) {
+        final visibleIndex = anchor.index;
+        final context = anchor.key.currentContext;
         final renderObject = context?.findRenderObject();
         if (renderObject is RenderBox && renderObject.hasSize) {
           built.add(
@@ -237,7 +247,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
       await _waitForNextFrame();
     }
 
-    final finalContext = targetKey.currentContext;
+    final finalContext = _anchors[targetId]?.key.currentContext;
     if (finalContext != null && finalContext.mounted && mounted) {
       await Scrollable.ensureVisible(
         finalContext,
@@ -268,7 +278,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final retryModels = [
+    late final retryModels = [
       for (final provider in widget.providers)
         for (final model in provider.models)
           RetryModelOption(
@@ -321,7 +331,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                   final index = widget.visibleMessageIndices[visibleIndex];
                   final message = widget.messages[index];
                   final isHighlighted = message.id == _highlightedMessageId;
-                  final key = _keyFor(message.id);
+                  final key = _keyFor(message.id, visibleIndex);
 
                   final speaker = widget.speakerName(message);
                   final styleExtractionKey =
@@ -353,7 +363,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                       message.author == MessageAuthor.character &&
                       message.text.isEmpty &&
                       message.reasoning.isEmpty) {
-                    child = _ThinkingRow(name: widget.speakerName(message));
+                    child = _ThinkingRow(name: speaker);
                   } else {
                     final isActiveReply =
                         widget.generating && message.id == widget.activeReplyId;
@@ -371,7 +381,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                             : canEdit;
                     child = MessageBubble(
                       message: message,
-                      characterName: widget.speakerName(message),
+                      characterName: speaker,
                       reasoningInitiallyExpanded: widget.reasoningExpanded,
                       showActions: showActions,
                       streaming:

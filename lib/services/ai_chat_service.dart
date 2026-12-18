@@ -101,6 +101,7 @@ class AiChatService {
   static const _defaultOutputReserveTokens = 2048;
 
   final http.Client _client;
+  bool _closed = false;
   final Duration _eventIdleTimeout;
   final Duration _firstProgressTimeout;
   final Duration _firstContentTimeout;
@@ -206,6 +207,7 @@ class AiChatService {
       // The connection ended before any answer text arrived. Try once with
       // a regular JSON response using the same prompt and conversation.
     }
+    if (_closed) return;
     if (!hasContent || interrupted) {
       final recovery = _nonStreamingReply(
         provider: provider,
@@ -314,11 +316,31 @@ class AiChatService {
         throw const AiChatException('自动重试后接口仍没有返回正文，请检查接口或切换模型');
       }
       yield AiStreamEvent(kind: AiStreamEventKind.content, text: text);
+      final usage = payload['usage'];
+      if (usage is Map) yield _usageEvent(usage, anthropic: isAnthropic);
     } on AiChatException {
       rethrow;
     } on Object {
       throw const AiChatException('自动重试后接口没有返回可读取的回复，请检查接口或切换模型');
     }
+  }
+
+  AiStreamEvent _usageEvent(Map usage, {bool anthropic = false}) {
+    int count(Object? value) => value is num ? value.toInt() : 0;
+    final details = usage['completion_tokens_details'];
+    return AiStreamEvent(
+      kind: AiStreamEventKind.usage,
+      usage: AiTokenUsage(
+        promptTokens: count(usage[anthropic ? 'input_tokens' : 'prompt_tokens']),
+        completionTokens: count(
+          usage[anthropic ? 'output_tokens' : 'completion_tokens'],
+        ),
+        reasoningTokens: count(details is Map ? details['reasoning_tokens'] : null),
+        cacheHitTokens: count(usage['prompt_cache_hit_tokens']),
+        cacheMissTokens: count(usage['prompt_cache_miss_tokens']),
+        reportedTotalTokens: count(usage['total_tokens']),
+      ),
+    );
   }
 
   String _openAiMessageText(Map<String, dynamic> payload) {
@@ -384,30 +406,14 @@ class AiChatService {
       return;
     }
 
-    await for (final line in _streamLines(response)) {
-      final data = _sseData(line);
-      if (data == null) continue;
-      if (data == '[DONE]') break;
+    await for (final payload in _streamPayloads(response)) {
       try {
-        final payload = jsonDecode(data) as Map<String, dynamic>;
         if (payload['error'] != null) {
-          throw AiChatException(_readError(data));
+          throw AiChatException(_readError(jsonEncode(payload)));
         }
         final usage = payload['usage'];
         if (usage is Map<String, dynamic>) {
-          final details =
-              usage['completion_tokens_details'] as Map<String, dynamic>?;
-          yield AiStreamEvent(
-            kind: AiStreamEventKind.usage,
-            usage: AiTokenUsage(
-              promptTokens: usage['prompt_tokens'] as int? ?? 0,
-              completionTokens: usage['completion_tokens'] as int? ?? 0,
-              reasoningTokens: details?['reasoning_tokens'] as int? ?? 0,
-              cacheHitTokens: usage['prompt_cache_hit_tokens'] as int? ?? 0,
-              cacheMissTokens: usage['prompt_cache_miss_tokens'] as int? ?? 0,
-              reportedTotalTokens: usage['total_tokens'] as int? ?? 0,
-            ),
-          );
+          yield _usageEvent(usage);
         }
         final choices = payload['choices'] as List<dynamic>?;
         if (choices == null || choices.isEmpty) continue;
@@ -486,11 +492,8 @@ class AiChatService {
       return;
     }
 
-    await for (final line in _streamLines(response)) {
-      final data = _sseData(line);
-      if (data == null) continue;
+    await for (final payload in _streamPayloads(response)) {
       try {
-        final payload = jsonDecode(data) as Map<String, dynamic>;
         if (payload['type'] == 'error') {
           final error = payload['error'] as Map<String, dynamic>?;
           throw AiChatException(
@@ -548,8 +551,8 @@ class AiChatService {
     }
   }
 
-  Stream<String> _streamLines(http.StreamedResponse response) {
-    late final StreamController<String> controller;
+  Stream<Map<String, dynamic>> _streamPayloads(http.StreamedResponse response) {
+    late final StreamController<Map<String, dynamic>> controller;
     StreamSubscription<String>? subscription;
     Timer? idleTimer;
     Timer? firstProgressTimer;
@@ -584,7 +587,7 @@ class AiChatService {
       idleTimer = Timer(_eventIdleTimeout, finishWithError);
     }
 
-    controller = StreamController<String>(
+    controller = StreamController<Map<String, dynamic>>(
       onListen: () {
         resetTimer();
         firstProgressTimer = Timer(_firstProgressTimeout, finishWithError);
@@ -599,9 +602,41 @@ class AiChatService {
                 // DeepSeek uses comments while its model is queued.
                 firstProgressTimer?.cancel();
                 resetTimer();
-                if (_hasReplyContent(line)) firstContentTimer?.cancel();
-                controller.add(line);
-                if (!replyEnded && _hasReplyEnd(line)) {
+                final data = _sseData(line);
+                if (data == null || data.isEmpty) return;
+                if (data == '[DONE]') {
+                  finishNormally();
+                  return;
+                }
+                final Object? payload;
+                try {
+                  payload = jsonDecode(data);
+                } on FormatException {
+                  return;
+                }
+                if (payload is! Map<String, dynamic>) return;
+
+                final choices = payload['choices'];
+                final first = choices is List && choices.isNotEmpty
+                    ? choices.first
+                    : null;
+                final choice = first is Map ? first : null;
+                final anthropic = payload['type'] == 'content_block_delta';
+                final delta = anthropic ? payload['delta'] : choice?['delta'];
+                if (delta is Map) {
+                  final text = delta[anthropic ? 'text' : 'content'];
+                  if (text is String && text.isNotEmpty) {
+                    firstContentTimer?.cancel();
+                  }
+                }
+                controller.add(payload);
+                if (payload['type'] == 'message_stop') {
+                  finishNormally();
+                  return;
+                }
+                // Leave a short window for usage after the final text.
+                if (!replyEnded && choice?['finish_reason'] != null) {
+                  firstContentTimer?.cancel();
                   replyEnded = true;
                   idleTimer?.cancel();
                   idleTimer = Timer(
@@ -610,6 +645,7 @@ class AiChatService {
                   );
                 }
               },
+              cancelOnError: true,
               onError: (Object error, StackTrace stackTrace) {
                 if (finished) return;
                 finished = true;
@@ -663,27 +699,16 @@ class AiChatService {
       },
       onDone: () {
         timer.cancel();
-        if (!result.isCompleted) result.complete(utf8.decode(bytes));
+        if (result.isCompleted) return;
+        try {
+          result.complete(utf8.decode(bytes));
+        } on FormatException {
+          result.completeError(const AiChatException('接口返回了无效的 UTF-8 数据'));
+        }
       },
       cancelOnError: true,
     );
     return result.future;
-  }
-
-  bool _hasReplyEnd(String line) {
-    final data = _sseData(line);
-    if (data == null) return false;
-    if (data == '[DONE]') return true;
-    try {
-      final payload = jsonDecode(data) as Map<String, dynamic>;
-      if (payload['type'] == 'message_stop') return true;
-      final choices = payload['choices'] as List<dynamic>?;
-      return choices != null &&
-          choices.isNotEmpty &&
-          (choices.first as Map?)?['finish_reason'] != null;
-    } on Object {
-      return false;
-    }
   }
 
   Stream<AiStreamEvent> _jsonReplyEvents(
@@ -708,50 +733,12 @@ class AiChatService {
         yield AiStreamEvent(kind: AiStreamEventKind.content, text: text);
       }
       final usage = payload['usage'] as Map?;
-      if (usage != null) {
-        yield AiStreamEvent(
-          kind: AiStreamEventKind.usage,
-          usage: AiTokenUsage(
-            promptTokens:
-                (usage[isAnthropic ? 'input_tokens' : 'prompt_tokens'] as num?)
-                    ?.toInt() ??
-                0,
-            completionTokens:
-                (usage[isAnthropic ? 'output_tokens' : 'completion_tokens']
-                        as num?)
-                    ?.toInt() ??
-                0,
-            reportedTotalTokens: (usage['total_tokens'] as num?)?.toInt() ?? 0,
-          ),
-        );
-      }
+      if (usage != null) yield _usageEvent(usage, anthropic: isAnthropic);
     } on AiChatException {
       rethrow;
     } on Object {
       throw const AiChatException('接口返回格式无法读取，请检查接口类型');
     }
-  }
-
-  bool _hasReplyContent(String line) {
-    final data = _sseData(line);
-    if (data == null || data == '[DONE]') return false;
-    try {
-      final payload = jsonDecode(data) as Map<String, dynamic>;
-      final choices = payload['choices'] as List<dynamic>?;
-      if (choices != null && choices.isNotEmpty) {
-        final delta = (choices.first as Map?)?['delta'] as Map?;
-        return delta?['content'] is String &&
-            (delta!['content'] as String).isNotEmpty;
-      }
-      if (payload['type'] == 'content_block_delta') {
-        final delta = payload['delta'] as Map?;
-        return delta?['text'] is String &&
-            (delta!['text'] as String).isNotEmpty;
-      }
-    } on Object {
-      // Unknown SSE payloads cannot confirm visible answer text.
-    }
-    return false;
   }
 
   Stream<AiStreamEvent> _coalesceFastTextEvents(Stream<AiStreamEvent> source) {
@@ -899,6 +886,7 @@ class AiChatService {
     required Map<String, Object?> body,
   }) async {
     for (var attempt = 0; attempt < 2; attempt++) {
+      if (_closed) throw const AiChatException('已停止生成');
       final request = http.Request('POST', uri)
         ..headers.addAll(headers)
         ..body = jsonEncode(body);
@@ -906,13 +894,13 @@ class AiChatService {
       try {
         response = await _client.send(request).timeout(_connectTimeout);
       } on TimeoutException {
-        if (attempt == 0) {
+        if (!_closed && attempt == 0) {
           await Future<void>.delayed(_retryDelay);
           continue;
         }
         throw const AiChatException('连接模型服务超时，请检查网络或接口状态');
       } on Exception catch (error) {
-        if (attempt == 0) {
+        if (!_closed && attempt == 0) {
           await Future<void>.delayed(_retryDelay);
           continue;
         }
@@ -927,7 +915,8 @@ class AiChatService {
         _eventIdleTimeout,
         onTimeout: () => '接口返回错误，但没有提供完整错误信息',
       );
-      if (attempt == 0 && _retryableStatusCodes.contains(response.statusCode)) {
+      if (!_closed && attempt == 0 &&
+          _retryableStatusCodes.contains(response.statusCode)) {
         await Future<void>.delayed(_retryDelayFor(response));
         continue;
       }
@@ -969,5 +958,9 @@ class AiChatService {
     }
   }
 
-  void close() => _client.close();
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _client.close();
+  }
 }

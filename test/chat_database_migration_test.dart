@@ -155,6 +155,10 @@ void main() {
 
     final messages = await store.loadMessages(conversation.id);
     expect(messages.map((item) => item.id).toList(), ['u1', 'u2']);
+    await store.saveMessage(conversation.id, messages.first.editText('修订'), 0);
+    final revised = await store.loadMessages(conversation.id);
+    expect(revised.map((item) => item.text), ['修订', '第二条']);
+    expect(revised.last.toJson(), messages.last.toJson());
     await database.close();
   });
 

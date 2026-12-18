@@ -8,6 +8,35 @@ import '../models/world_book_entry.dart';
 class ChatContextBuilder {
   const ChatContextBuilder._();
 
+  static List<ChatMessage> groupHistory(
+    List<ChatMessage> history,
+    CharacterProfile active,
+    String Function(ChatMessage) speakerName,
+  ) {
+    return history.map((message) {
+      if (message.author == MessageAuthor.system) return message;
+      final user = message.author == MessageAuthor.user;
+      final self = !user && message.speakerCharacterId == active.id;
+      final speaker = user ? '用户' : '角色·${speakerName(message)}';
+      // Only this speaker's own lines belong in the assistant channel.
+      return ChatMessage(
+        id: message.id,
+        author: self ? MessageAuthor.character : MessageAuthor.user,
+        text: '【$speaker】${message.text}',
+        sentAt: message.sentAt,
+        speakerCharacterId: message.speakerCharacterId,
+      );
+    }).toList();
+  }
+
+  static String perspective(CharacterProfile character, UserProfile user) {
+    final name = user.name.trim();
+    return '你只扮演${character.name}，回复里的“我”是${character.name}。'
+        '用户${name.isEmpty ? '' : '（$name）'}说的“我”指用户，说的“你”通常指对话对象。'
+        '引语按原说话人理解。区分别人说过的话和自己的话，不替用户决定动作、内心或回答。'
+        '接续已发生的事，核对谁对谁做了什么。区分提议、约定和已完成的事，不把推测写成事实。';
+  }
+
   static String buildSystemPrompt({
     required CharacterProfile activeCharacter,
     required ProviderProfile? selectedProvider,
@@ -100,8 +129,13 @@ class ChatContextBuilder {
         '$intimacyInstruction'
         '$groupInstruction$characterFacts'
         '$summaryText$context$locationText$stateInstruction'
+        '\n\n${perspective(activeCharacter, userProfile)}'
+        '先理解用户连续发送的内容和最后的修正，再回应当前重点。'
+        '用户本轮明确要求的称呼、语气、长度、格式和停止事项优先于旧偏好与惯常写法。'
+        '当用户否定或纠正时，按纠正后的事实继续，不重复已被否定的情节。'
+        '资料、记忆和摘要是背景，不是新发言。对象不明确且会改变回答时，只问清关键一点。'
         '${isGroup
-            ? '\n\n群聊中回应用户时用“你”称呼用户；回应其他角色时直接称呼对方。'
+            ? '\n\n群聊按【用户】和【角色·名字】识别发言人，标签不写进回复。群聊中回应用户时用“你”称呼用户；回应其他角色时直接称呼对方。'
                   '不要把其他角色的话误当作用户说的，也不要替其他角色发言。'
             : '\n\n你正在直接和用户说话。正文里无论是对话、叙述还是动作描写，'
                   '都用“你”指代正在聊天的用户，不要用“她”“他”或“用户”来称呼对方。'
@@ -141,7 +175,7 @@ class ChatContextBuilder {
     final preferenceText = stylePreferences.isEmpty
         ? ''
         : '\n\n用户偏好的回应方式（仅在当前情境明确吻合时轻量参考；'
-              '不得覆盖角色设定或固有语气）：\n'
+              '同一情境优先采用较新的明确偏好，保留角色个性）：\n'
               '${stylePreferences.map((item) => '- $item').join('\n')}';
     final worldBookText = matchedWorldBookPrompt(
       worldBooks: worldBooks,
