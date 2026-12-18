@@ -327,7 +327,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             child: SwitchListTile(
               title: const Text('自动沉淀共同记忆'),
               subtitle: const Text(
-                '每约 24 个用户回合检查一次值得长期保留的信息；提取后会先弹窗，可编辑并确认后才写入。会产生少量额外模型调用。',
+                '单聊每约 24 次发言检查共同记忆和回应偏好。明确说“记住”等会提前检查，额外调用模型。核对原话、确认后才保存。',
               ),
               value: _autoMemoryEnabled,
               onChanged: (value) {

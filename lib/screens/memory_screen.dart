@@ -368,7 +368,7 @@ class _MemoryScreenState extends State<MemoryScreen>
         title: memory ? '还没有共同记忆' : '还没有回应偏好',
         description: memory
             ? '这里只保存你和${widget.characterName}之间的关系记忆；开启自动记忆后也会从明确事实中慢慢沉淀'
-            : '喜欢一条回复后，应用也会自动提炼',
+            : '点击回复下方的学习按钮，核对并保存回应偏好',
       );
     }
     return ListView.separated(
