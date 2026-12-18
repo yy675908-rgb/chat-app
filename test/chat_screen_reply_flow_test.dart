@@ -530,10 +530,13 @@ void main() {
       await openChat(tester, services);
       await send(tester, '先说一句');
       await send(tester, '追加一句');
+      services.first.fragment('刚刚收到的正文');
+      await tester.pump();
       await tester.tap(find.byTooltip('停止当前回复'));
       await tester.pumpAndSettle();
       expect(services.length, 1);
       expect(find.byTooltip('停止当前回复'), findsNothing);
+      expect(find.text('刚刚收到的正文'), findsOneWidget);
       await send(tester, '重新开始');
       expect(services.length, 2);
       services.last.finish('重新收到');

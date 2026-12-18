@@ -221,7 +221,58 @@ void main() {
       state.add(event);
     }
     expect(state.fullReply, '完整的重新生成回复');
+    expect(state.usage.totalTokens, 27);
+    expect(state.usage.reasoningTokens, 4);
     expect(client.streamFlags, [true, false]);
+  });
+
+  test('closing during connection failure prevents further requests', () async {
+    var calls = 0;
+    late final AiChatService service;
+    service = AiChatService(
+      client: MockClient((request) async {
+        calls++;
+        service.close();
+        throw http.ClientException('cancelled');
+      }),
+    );
+    await expectLater(
+      service.streamEvents(
+        provider: provider,
+        apiKey: 'secret',
+        systemPrompt: '测试',
+        history: const [],
+      ).toList(),
+      throwsA(isA<AiChatException>()),
+    );
+    expect(calls, 1);
+  });
+
+  test('malformed frames and usage fields do not swallow valid content', () async {
+    final service = AiChatService(
+      client: MockClient((request) async => http.Response.bytes(
+        utf8.encode(
+          ': ping\n\ndata: {broken\n\ndata: []\n\n'
+          'data: {"usage":{"prompt_tokens":"unknown","total_tokens":7},'
+          '"choices":[{"delta":{"content":"正文"}}]}\n\n'
+          'data: [DONE]\n\n',
+        ),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      )),
+    );
+    addTearDown(service.close);
+    final state = ReplyStreamAccumulator();
+    await for (final event in service.streamEvents(
+      provider: provider,
+      apiKey: 'secret',
+      systemPrompt: '测试',
+      history: const [],
+    )) {
+      state.add(event);
+    }
+    expect(state.fullReply, '正文');
+    expect(state.usage.totalTokens, 7);
   });
 
   test('a connection failure before headers retries once', () async {
@@ -735,7 +786,10 @@ class _PartialDisconnectThenJsonClient extends http.BaseClient {
     }
     return http.StreamedResponse(
       Stream.value(
-        utf8.encode('{"choices":[{"message":{"content":"完整的重新生成回复"}}]}'),
+        utf8.encode(
+          '{"choices":[{"message":{"content":"完整的重新生成回复"}}],'
+          '"usage":{"total_tokens":27,"completion_tokens_details":{"reasoning_tokens":4}}}',
+        ),
       ),
       200,
       headers: {'content-type': 'application/json'},

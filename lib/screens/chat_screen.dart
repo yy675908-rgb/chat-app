@@ -96,6 +96,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _followStreamingOutput = true;
   bool _streamScrollScheduled = false;
   Timer? _streamRenderTimer;
+  VoidCallback? _pendingRender;
   final _streamRevision = ValueNotifier<int>(0);
   String? _searchTargetMessageId;
   int _searchTargetRequest = 0;
@@ -864,7 +865,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         ? text.replaceAll(RegExp(r'\s+'), ' ').trim()
         : null;
     unawaited(
-      _persistAppendedMessage(
+      _persistSingleMessage(
         userMessage,
         _messages.length - 1,
         firstMessageTitle: firstMessageTitle,
@@ -1501,7 +1502,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             !isRetry &&
             replyIndex >= 0 &&
             replyIndex < _messages.length) {
-          unawaited(_persistAppendedMessage(_messages[replyIndex], replyIndex));
+          unawaited(_persistSingleMessage(_messages[replyIndex], replyIndex));
         } else {
           unawaited(_persistMessages());
         }
@@ -1527,6 +1528,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _stopGenerating() {
     _replyQueued = false;
+    if (_activeRetryIndex == null) _pendingRender?.call();
     _cancelled = true;
     _cancelScheduledStreamRender();
     _activeService?.close();
@@ -1610,7 +1612,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     setState(() {
       _messages[messageIndex] = message.selectVariant(target);
     });
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
   }
 
   Future<void> _toggleLike(int messageIndex) async {
@@ -1618,7 +1620,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final original = _messages[messageIndex];
     final updated = original.toggleLike();
     setState(() => _messages[messageIndex] = updated);
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
     if (!mounted) return;
     _showMessage(updated.isLiked ? '已加入收藏' : '已取消收藏');
   }
@@ -1676,7 +1678,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     controller.dispose();
     if (value == null || value.isEmpty || value == original.text) return;
     setState(() => _messages[messageIndex] = original.editText(value));
-    await _persistMessages();
+    await _persistSingleMessage(_messages[messageIndex], messageIndex);
   }
 
   Future<bool> _confirmMessageDeletion(int count) async {
@@ -1955,7 +1957,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _persistAppendedMessage(
+  Future<void> _persistSingleMessage(
     ChatMessage message,
     int ordinal, {
     String? firstMessageTitle,
@@ -3206,13 +3208,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   void _scheduleStreamRender(VoidCallback render) {
     if (_streamRenderTimer != null) return;
+    _pendingRender = render;
     _streamRenderTimer = Timer(const Duration(milliseconds: 32), () {
       _streamRenderTimer = null;
+      _pendingRender = null;
       if (mounted) render();
     });
   }
 
   void _cancelScheduledStreamRender() {
+    _pendingRender = null;
     _streamRenderTimer?.cancel();
     _streamRenderTimer = null;
   }
