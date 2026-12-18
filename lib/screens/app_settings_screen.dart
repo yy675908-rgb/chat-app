@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../models/user_profile.dart';
 import '../services/backup_service.dart';
@@ -37,6 +38,10 @@ class AppSettingsScreen extends StatefulWidget {
 }
 
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
+  static const _app = MethodChannel('linjian/app');
+  late final Future<String?> _installedVersion =
+      _app.invokeMethod<String>('installedVersion');
+
   late bool _reasoningExpanded;
   late int _contextTokenBudget;
   late bool _autoMemoryEnabled;
@@ -269,6 +274,21 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
         children: [
+          FutureBuilder<String?>(
+            future: _installedVersion,
+            builder: (context, snapshot) {
+              final version = snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data ?? '请在手机的应用信息中查看'
+                  : '读取中…';
+              return Text(
+                '林间 · 当前版本 $version',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           const Text(
             '显示',
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
