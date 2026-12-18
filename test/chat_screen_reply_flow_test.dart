@@ -9,6 +9,7 @@ import 'package:character_chat_app/models/world_book_entry.dart';
 import 'package:character_chat_app/screens/chat_screen.dart';
 import 'package:character_chat_app/services/ai_chat_service.dart';
 import 'package:character_chat_app/services/chat_store.dart';
+import 'package:character_chat_app/services/chat_auxiliary_ai_service.dart';
 import 'package:character_chat_app/services/location_context_service.dart';
 import 'package:character_chat_app/widgets/message_bubble.dart';
 import 'package:flutter/material.dart';
@@ -47,10 +48,12 @@ void main() {
     WidgetTester tester,
     List<_ControlledReply> services, {
     AiChatService Function()? replyServiceFactory,
+    ChatAuxiliaryAiService auxiliary = const ChatAuxiliaryAiService(),
   }) async {
     await tester.pumpWidget(
       MaterialApp(
         home: ChatScreen(
+          auxiliaryAiService: auxiliary,
           replyServiceFactory: replyServiceFactory ??
               () {
                 final service = _ControlledReply();
@@ -73,6 +76,26 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
   }
+
+  testWidgets('suggestions wait for review and respect edits', (tester) async {
+    final store = ChatStore();
+    await store.saveAutoMemoryEnabled(true);
+    final services = <_ControlledReply>[];
+    await openChat(tester, services, auxiliary: const _LearningReply());
+    await send(tester, '记住，我不吃辣');
+    services.first.finish('好');
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(await store.loadMemories(characterId: 'character-lin'), isEmpty);
+    await tester.tap(find.textContaining('记忆待确认'));
+    await tester.pumpAndSettle();
+    expect(find.text('你的原话'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '用户平时不吃辣');
+    await tester.tap(find.text('确认保存'));
+    await tester.pumpAndSettle();
+    expect(await store.loadMemories(characterId: 'character-lin'), ['用户平时不吃辣']);
+    expect(find.textContaining('记忆待确认'), findsNothing);
+  });
 
   testWidgets('swiping right inside the chat opens conversations', (tester) async {
     await openChat(tester, <_ControlledReply>[]);
@@ -653,5 +676,26 @@ class _ControlledReply extends AiChatService {
   void close() {
     unawaited(_events.close());
     super.close();
+  }
+}
+
+class _LearningReply extends ChatAuxiliaryAiService {
+  const _LearningReply();
+
+  @override
+  Future<String> suggestRelationshipMemory({
+    required ProviderProfile provider,
+    required String apiKey,
+    required String existingText,
+    required String transcript,
+  }) async {
+    final rows = jsonDecode(transcript) as List;
+    final row = rows.firstWhere((m) => m['focus'] == true);
+    return jsonEncode({
+      'kind': 'memory',
+      'id': row['id'],
+      'quote': '我不吃辣',
+      'text': '用户不吃辣',
+    });
   }
 }

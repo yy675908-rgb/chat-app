@@ -38,7 +38,13 @@ import 'favorites_screen.dart';
 import 'memory_screen.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, this.replyServiceFactory});
+  const ChatScreen({
+    super.key,
+    this.replyServiceFactory,
+    this.auxiliaryAiService = const ChatAuxiliaryAiService(),
+  });
+
+  final ChatAuxiliaryAiService auxiliaryAiService;
 
   final AiChatService Function()? replyServiceFactory;
 
@@ -53,7 +59,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   final _chatStore = ChatStore();
   final _providerStore = ProviderStore();
-  final _auxiliaryAiService = const ChatAuxiliaryAiService();
+  ChatAuxiliaryAiService get _auxiliaryAiService => widget.auxiliaryAiService;
   final _proactiveCoordinator = const ProactiveMessageCoordinator();
   final _locationService = const LocationContextService();
 
@@ -92,7 +98,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   List<ChatMessage>? _activeRetrySnapshot;
   bool _compressionPromptActive = false;
   final Map<String, int> _compressionPromptedAtCounts = {};
-  bool _memoryPromptActive = false;
+  final _suggestions = <LearningCandidate>[];
+  final _learningRequests = <String>{};
   bool _pointerHoldingMessages = false;
   bool _followStreamingOutput = true;
   bool _streamScrollScheduled = false;
@@ -111,6 +118,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _generating || _evaluatingGroupIntents || _drainingReplies;
 
   void _resetConversationUiState() {
+    _suggestions.clear();
     _controller.clear();
     _searchTargetMessageId = null;
     _searchTargetRequest++;
@@ -2250,7 +2258,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     required ProviderProfile provider,
     required String apiKey,
   }) async {
-    if (!_autoMemoryEnabled || apiKey.trim().isEmpty || _memoryPromptActive) {
+    if (!_autoMemoryEnabled || apiKey.trim().isEmpty) {
       return;
     }
     final current = _currentConversation;
@@ -2266,21 +2274,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final sourceBranchKey = _currentBranchKey();
     final marker = '$conversationId|$sourceBranchKey|${window.messages.last.id}';
     if (!_autoMemoryExtractionMarkers.add(marker)) return;
-    _memoryPromptActive = true;
-    bool currentSource() {
-      if (!mounted || !_autoMemoryEnabled ||
-          _currentConversation?.id != conversationId ||
-          _currentBranchKey() != sourceBranchKey) return false;
-      final latest = _visibleMessagesFor(_messages);
-      if (latest.length != visible.length) return false;
-      for (var i = 0; i < latest.length; i++) {
-        if (latest[i].id != visible[i].id || latest[i].text != visible[i].text) {
-          return false;
-        }
-      }
-      return ModalRoute.of(context)?.isCurrent == true;
-    }
-
+    _learningRequests.add(marker);
     final existing = [
       ...?_characterMemories[character.id],
       ...?_characterStylePreferences[character.id],
@@ -2292,10 +2286,42 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         existingText: existing.isEmpty ? '无' : existing.map((v) => '- $v').join('\n'),
         transcript: window.transcript(character.name),
       );
-      final candidate = window.parse(raw, existing);
-      if (candidate == null || !currentSource()) return;
-      final value = await _reviewLearning(candidate);
-      if (value == null || !currentSource()) return;
+      final candidate = window.parse(raw, existing, branch: sourceBranchKey);
+      if (candidate == null || !mounted || !_autoMemoryEnabled ||
+          _currentConversation?.id != conversationId ||
+          _currentBranchKey() != sourceBranchKey ||
+          !_hasSource(candidate) ||
+          _suggestions.any((item) => LearningWindow.equivalent(item.text, candidate.text))) {
+        return;
+      }
+      setState(() => _suggestions.add(candidate));
+    } on Object {
+      // Optional extraction must not invalidate a successful reply.
+    } finally {
+      _learningRequests.remove(marker);
+    }
+  }
+
+  bool _hasSource(LearningCandidate candidate) =>
+      candidate.branch == _currentBranchKey() &&
+      _visibleMessagesFor(_messages).any((m) =>
+          m.id == candidate.sourceId && !m.isRetracted &&
+          m.author == MessageAuthor.user && m.text.trim() == candidate.evidence);
+
+  Future<void> _acceptSuggestion(LearningCandidate candidate) async {
+    final character = _profile;
+    final conversationId = _currentConversation?.id;
+    if (conversationId == null || !_hasSource(candidate)) {
+      return;
+    }
+    final value = await _reviewLearning(candidate);
+    if (!mounted || !_suggestions.contains(candidate)) return;
+    setState(() => _suggestions.remove(candidate));
+    if (value == null || _currentConversation?.id != conversationId ||
+        !_hasSource(candidate)) {
+      return;
+    }
+    try {
       if (candidate.isStyle) {
         final added = await _chatStore.addStylePreference(
           value,
@@ -2324,9 +2350,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         });
       }
     } on Object {
-      // Memory extraction is optional; never invalidate a successful reply.
-    } finally {
-      _memoryPromptActive = false;
+      if (mounted) _showMessage('保存失败，请在“记忆与世界”中重新添加');
     }
   }
 
@@ -2357,7 +2381,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _loading ||
         _isBusy ||
         _compressionPromptActive ||
-        _memoryPromptActive) {
+        _learningRequests.isNotEmpty) {
       return;
     }
     final current = _currentConversation;
@@ -2575,6 +2599,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   _reasoningExpanded = reasoningExpanded;
                   _contextTokenBudget = contextTokenBudget;
                   _autoMemoryEnabled = autoMemoryEnabled;
+                  if (!autoMemoryEnabled) _suggestions.clear();
                   _userProfile = userProfile;
                 });
               },
@@ -3292,6 +3317,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                           : '${_groupParticipants.length} 位角色')))
         : mood;
     final visibleMessageIndices = _visibleMessageIndices;
+    final suggestion = _suggestions.isEmpty
+        ? null
+        : _suggestions.where(_hasSource).firstOrNull;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlay.copyWith(
         statusBarColor: Colors.transparent,
@@ -3548,6 +3576,30 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                         ),
                   ),
                 ),
+                if (suggestion != null)
+                  Material(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: () => _acceptSuggestion(suggestion),
+                            icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                            label: Text(
+                              '${suggestion.isStyle ? '偏好' : '记忆'}待确认 · ${suggestion.text}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: '跳过这条建议',
+                          onPressed: () => setState(() => _suggestions.remove(suggestion)),
+                          icon: const Icon(Icons.close_rounded, size: 18),
+                        ),
+                      ],
+                    ),
+                  ),
                 ChatComposer(
                   controller: _controller,
                   enabled: !_loading && _currentConversation != null,

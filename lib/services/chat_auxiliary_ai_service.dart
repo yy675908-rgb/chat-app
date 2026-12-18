@@ -220,7 +220,9 @@ class ChatAuxiliaryAiService {
     }
     if (value.characters.length > 70 ||
         !LearningWindow.validStyle(value) ||
-        raw.trim().contains('\n')) return '';
+        raw.trim().contains('\n')) {
+      return '';
+    }
     return value;
   }
 

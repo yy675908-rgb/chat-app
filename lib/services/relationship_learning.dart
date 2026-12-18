@@ -3,7 +3,14 @@ import 'dart:convert';
 import '../models/chat_message.dart';
 
 class LearningCandidate {
-  const LearningCandidate(this.text, this.evidence, this.isStyle);
+  const LearningCandidate(this.text, this.evidence, this.isStyle, {
+    this.sourceId = '',
+    this.branch = '',
+  });
+
+  final String branch;
+
+  final String sourceId;
 
   final String text;
   final String evidence;
@@ -68,7 +75,9 @@ class LearningWindow {
       },
   ]);
 
-  LearningCandidate? parse(String raw, Iterable<String> existing) {
+  LearningCandidate? parse(String raw, Iterable<String> existing, {
+    String branch = '',
+  }) {
     final body = raw.trim().replaceFirst(RegExp(r'^```(?:json)?\s*'), '')
         .replaceFirst(RegExp(r'\s*```$'), '');
     final Object? data;
@@ -84,7 +93,9 @@ class LearningWindow {
     final evidence = data['quote'];
     if (id is! int || id < 0 || id >= messages.length ||
         (kind != 'memory' && kind != 'style') ||
-        text is! String || evidence is! String) return null;
+        text is! String || evidence is! String) {
+      return null;
+    }
     final source = messages[id];
     final value = text.trim();
     final quote = evidence.trim();
@@ -94,8 +105,10 @@ class LearningWindow {
         value.isEmpty || value.runes.length > 80 || value.contains('\n') ||
         value.toUpperCase() == 'NONE' ||
         (kind == 'style' && !validStyle(value)) ||
-        existing.any((item) => equivalent(item, value))) return null;
-    return LearningCandidate(value, source.text.trim(), kind == 'style');
+        existing.any((item) => equivalent(item, value))) {
+      return null;
+    }
+    return LearningCandidate(value, source.text.trim(), kind == 'style', sourceId: source.id, branch: branch);
   }
 
   static bool validStyle(String text) =>
