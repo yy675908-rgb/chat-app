@@ -128,4 +128,26 @@ void main() {
     expect(restoredPlan?.characterId, 'a');
     expect(restoredPlan?.dueAt, plan.dueAt);
   });
+
+  test('failed generation retries twice, then resumes normal rotation', () async {
+    SharedPreferences.setMockInitialValues({});
+    const store = ProactiveMessageStore();
+    const coordinator = ProactiveMessageCoordinator();
+    final people = [character('a', 'A'), character('b', 'B')];
+    await store.saveSettings(const ProactiveMessageSettings(
+      enabled: true,
+      enabledCharacterIds: ['a', 'b'],
+      frequency: ProactiveFrequency.often,
+    ));
+    var now = DateTime(2026, 9, 18, 10);
+    await coordinator.reschedule(characters: people, now: now);
+    now = now.add(const Duration(hours: 2));
+    for (final delay in [5, 20, 120]) {
+      final due = await coordinator.consumeDue(characters: people, now: now);
+      final next = await coordinator.retryFailed(characters: people, failed: due!, now: now);
+      now = now.add(Duration(minutes: delay));
+      expect(next?.dueAt, now);
+      expect(next?.characterId, delay == 120 ? 'b' : 'a');
+    }
+  });
 }

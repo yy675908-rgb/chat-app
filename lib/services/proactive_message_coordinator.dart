@@ -83,39 +83,32 @@ class ProactiveMessageCoordinator {
     return plan;
   }
 
-  Future<ProactiveMessagePlan?> postponeCurrent({
+  Future<ProactiveMessagePlan?> retryFailed({
     required List<CharacterProfile> characters,
+    required ProactiveMessagePlan failed,
     DateTime? now,
   }) async {
     final settings = await _store.loadSettings();
-    if (!settings.enabled) return null;
     final current = await _store.loadPlan();
-    if (current == null) {
-      return reschedule(characters: characters, now: now);
+    if (!settings.enabled || current != null) return current;
+    if (failed.retries >= 2 ||
+        !settings.enabledCharacterIds.contains(failed.characterId) ||
+        !characters.any((item) => item.id == failed.characterId)) {
+      return scheduleAfterConsumed(characters: characters, consumed: failed, now: now);
     }
-    CharacterProfile? target;
-    for (final character in characters) {
-      if (character.id == current.characterId &&
-          settings.enabledCharacterIds.contains(character.id)) {
-        target = character;
-        break;
-      }
-    }
-    if (target == null) {
-      return reschedule(
-        characters: characters,
-        now: now,
-        previousCharacterId: current.characterId,
-      );
-    }
-    final plan = ProactiveMessagePlanner.planForCharacter(
-      settings: settings,
-      character: target,
-      now: now ?? DateTime.now(),
+    final next = ProactiveMessagePlan(
+      characterId: failed.characterId,
+      characterName: failed.characterName,
+      retries: failed.retries + 1,
+      dueAt: ProactiveMessagePlanner.moveOutsideQuietHours(
+        (now ?? DateTime.now()).add(Duration(minutes: failed.retries == 0 ? 5 : 20)),
+        quietStartMinutes: settings.quietStartMinutes,
+        quietEndMinutes: settings.quietEndMinutes,
+      ),
     );
-    await _store.savePlan(plan);
-    await _notifications.schedule(plan);
-    return plan;
+    await _store.savePlan(next);
+    await _notifications.schedule(next);
+    return next;
   }
 
   Future<ProactiveMessagePlan?> consumeDue({
@@ -137,6 +130,25 @@ class ProactiveMessageCoordinator {
           character.id == plan.characterId &&
           settings.enabledCharacterIds.contains(character.id),
     );
+    if (valid && ProactiveMessagePlanner.isQuietTime(
+      currentTime,
+      quietStartMinutes: settings.quietStartMinutes,
+      quietEndMinutes: settings.quietEndMinutes,
+    )) {
+      final deferred = ProactiveMessagePlan(
+        characterId: plan.characterId,
+        characterName: plan.characterName,
+        retries: plan.retries,
+        dueAt: ProactiveMessagePlanner.moveOutsideQuietHours(
+          currentTime,
+          quietStartMinutes: settings.quietStartMinutes,
+          quietEndMinutes: settings.quietEndMinutes,
+        ),
+      );
+      await _store.savePlan(deferred);
+      await _notifications.schedule(deferred);
+      return null;
+    }
     await _store.clearPlan();
     if (!valid) {
       await reschedule(

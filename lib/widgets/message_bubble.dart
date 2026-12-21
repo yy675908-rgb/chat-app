@@ -22,6 +22,7 @@ class MessageBubble extends StatelessWidget {
     required this.characterName,
     this.showActions = false,
     this.streaming = false,
+    this.compact = false,
     this.reasoningInitiallyExpanded = true,
     this.onPreviousVariant,
     this.onNextVariant,
@@ -41,6 +42,7 @@ class MessageBubble extends StatelessWidget {
   final String characterName;
   final bool showActions;
   final bool streaming;
+  final bool compact;
   final bool reasoningInitiallyExpanded;
   final VoidCallback? onPreviousVariant;
   final VoidCallback? onNextVariant;
@@ -99,7 +101,7 @@ class MessageBubble extends StatelessWidget {
                   topLeft: Radius.circular(22),
                   topRight: Radius.circular(22),
                   bottomLeft: Radius.circular(22),
-                  bottomRight: Radius.circular(7),
+                  bottomRight: Radius.circular(22),
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: InkWell(
@@ -114,7 +116,7 @@ class MessageBubble extends StatelessWidget {
                       style: TextStyle(
                         color: scheme.onPrimaryContainer,
                         fontSize: 16,
-                        height: 1.38,
+                        height: 1.48,
                       ),
                     ),
                   ),
@@ -198,6 +200,12 @@ class MessageBubble extends StatelessWidget {
         filled: true,
         busy: styleExtractionPending,
       ),
+      if (compact && onEdit != null)
+        _BubbleAction(
+          tooltip: '编辑',
+          icon: Icons.edit_outlined,
+          onPressed: onEdit,
+        ),
       if (onDelete != null)
         _BubbleAction(
           tooltip: '删除消息',
@@ -216,6 +224,7 @@ class MessageBubble extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (!compact) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -239,11 +248,12 @@ class MessageBubble extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 11),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      if (!compact) Row(
                         children: [
                           Flexible(
                             child: Text(
@@ -289,6 +299,7 @@ class MessageBubble extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (!compact) ...[
                 if (showActions && onEdit != null)
                   _BubbleAction(
                     tooltip: '编辑',
@@ -298,6 +309,7 @@ class MessageBubble extends StatelessWidget {
                 else
                   const SizedBox(width: 34, height: 32),
                 const SizedBox(width: 11),
+                ],
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,18 +322,35 @@ class MessageBubble extends StatelessWidget {
                                 ? scheme.onSurfaceVariant
                                 : scheme.onSurface,
                             fontSize: 16,
-                            height: 1.46,
+                            height: 1.56,
                           ),
                         )
                       else
                         MarkdownBody(
                           data: message.text,
+                          onTapLink: (text, href, title) async {
+                            if (href == null || Uri.tryParse(href)?.scheme != 'https') return;
+                            try {
+                              final opened = await const MethodChannel('linjian/app')
+                                  .invokeMethod<bool>('openSource', {'url': href});
+                              if (opened == true) return;
+                            } on PlatformException {
+                              // Allow copying the URL on devices without a browser.
+                            } on MissingPluginException {
+                              // Non-Android platforms may not provide this channel.
+                            }
+                            if (!context.mounted) return;
+                            await showDialog<void>(
+                              context: context,
+                              builder: (_) => AlertDialog(content: SelectableText(href)),
+                            );
+                          },
                           selectable: true,
                           styleSheet: MarkdownStyleSheet(
                             p: TextStyle(
                               color: scheme.onSurface,
                               fontSize: 16,
-                              height: 1.46,
+                              height: 1.56,
                             ),
                             code: TextStyle(
                               color: scheme.onSurface,
@@ -351,7 +380,7 @@ class MessageBubble extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (message.usedTotalTokens > 0) ...[
+                      if (!compact && message.usedTotalTokens > 0) ...[
                         const SizedBox(height: 8),
                         _TokenUsage(message: message),
                       ],
@@ -372,6 +401,16 @@ class MessageBubble extends StatelessWidget {
                                   if (index > 0) const SizedBox(width: 4),
                                   assistantActions[index],
                                 ],
+                                if (compact && message.usedTotalTokens > 0)
+                                  Tooltip(
+                                    message: '输入 ${message.usedPromptTokens} · 输出 ${message.usedCompletionTokens} · 思考 ${message.usedReasoningTokens}',
+                                    triggerMode: TooltipTriggerMode.tap,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                                      child: Text('${message.usedTotalTokens} tokens',
+                                        style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant)),
+                                    ),
+                                  ),
                               ],
                             ),
                           ),

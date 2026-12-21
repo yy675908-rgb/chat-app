@@ -3,12 +3,14 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 
 import '../models/user_profile.dart';
 import '../services/backup_service.dart';
 import '../services/location_context_service.dart';
 import 'model_output_settings_screen.dart';
 import 'proactive_message_settings_screen.dart';
+import 'web_search_settings.dart';
 
 class AppSettingsScreen extends StatefulWidget {
   const AppSettingsScreen({
@@ -37,6 +39,10 @@ class AppSettingsScreen extends StatefulWidget {
 }
 
 class _AppSettingsScreenState extends State<AppSettingsScreen> {
+  static const _app = MethodChannel('linjian/app');
+  late final Future<String?> _installedVersion =
+      _app.invokeMethod<String>('installedVersion');
+
   late bool _reasoningExpanded;
   late int _contextTokenBudget;
   late bool _autoMemoryEnabled;
@@ -269,6 +275,21 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 12, 18, 30),
         children: [
+          FutureBuilder<String?>(
+            future: _installedVersion,
+            builder: (context, snapshot) {
+              final version = snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data ?? '请在手机的应用信息中查看'
+                  : '读取中…';
+              return Text(
+                '林间 · 当前版本 $version',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           const Text(
             '显示',
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
@@ -327,7 +348,7 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
             child: SwitchListTile(
               title: const Text('自动沉淀共同记忆'),
               subtitle: const Text(
-                '每约 24 个用户回合检查一次值得长期保留的信息；提取后会先弹窗，可编辑并确认后才写入。会产生少量额外模型调用。',
+                '单聊每约 24 次发言检查共同记忆和回应偏好。明确说“记住”等会提前检查，额外调用模型。核对原话、确认后才保存。',
               ),
               value: _autoMemoryEnabled,
               onChanged: (value) {
@@ -373,6 +394,18 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     ),
                   ),
               ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.language_rounded),
+              title: const Text('自动联网'),
+              subtitle: const Text('让角色按需查找实时信息和资料'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const WebSearchSettings()),
+              ),
             ),
           ),
           const SizedBox(height: 10),
