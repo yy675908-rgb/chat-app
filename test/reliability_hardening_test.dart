@@ -88,6 +88,42 @@ void main() {
     },
   );
 
+  for (final frame in [
+    ': ping',
+    'data: {"choices":[{"delta":{"content":"  "}}]}',
+    'data: {"choices":[{"delta":{"role":"assistant"}}]}',
+  ]) {
+    test('queue recovers once despite continuous frames: $frame', () async {
+      final client = _QueueClient(frame);
+      final service = AiChatService(
+        client: client,
+        queueTimeout: const Duration(milliseconds: 100),
+      );
+      addTearDown(service.close);
+      var recoveries = 0;
+      service.onRecovery = () => recoveries++;
+      final reply = await service.streamReply(
+        provider: provider, apiKey: 'secret', systemPrompt: '测试', history: const [],
+      ).join().timeout(const Duration(seconds: 2));
+      expect(reply, '恢复成功');
+      expect(client.flags, [true, false]);
+      expect(recoveries, 1);
+    });
+  }
+
+  test('structured SSE text and final message render without retry', () async {
+    final client = MockClient((request) async => http.Response.bytes(
+      utf8.encode('data: {"choices":[{"delta":{"content":[{"text":"你"}]}}]}\n\n'
+          'data: {"choices":[{"message":{"content":"好"}}]}\n\n'
+          'data: [DONE]\n\n'), 200,
+    ));
+    final service = AiChatService(client: client);
+    addTearDown(service.close);
+    expect(await service.streamReply(
+      provider: provider, apiKey: 'secret', systemPrompt: '测试', history: const [],
+    ).join(), '你好');
+  });
+
   test('DeepSeek keep-alives preserve one request until text arrives', () async {
     final client = _DelayedKeepAliveReplyClient();
     final service = AiChatService(
@@ -793,6 +829,27 @@ class _PartialDisconnectThenJsonClient extends http.BaseClient {
       ),
       200,
       headers: {'content-type': 'application/json'},
+    );
+  }
+}
+
+class _QueueClient extends http.BaseClient {
+  _QueueClient(this.frame);
+  final String frame;
+  final flags = <bool>[];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final streaming = jsonDecode((request as http.Request).body)['stream'] as bool;
+    flags.add(streaming);
+    if (streaming) {
+      return http.StreamedResponse(
+        Stream<List<int>>.periodic(const Duration(milliseconds: 10),
+          (_) => utf8.encode('$frame\n\n')).take(300), 200,
+      );
+    }
+    return http.StreamedResponse(
+      Stream.value(utf8.encode('{"choices":[{"message":{"content":"恢复成功"}}]}')), 200,
     );
   }
 }

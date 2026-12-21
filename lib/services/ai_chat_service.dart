@@ -80,6 +80,7 @@ class AiChatService {
     http.Client? client,
     Duration? eventIdleTimeout,
     Duration? firstProgressTimeout,
+    Duration queueTimeout = const Duration(seconds: 35),
     Duration? firstContentTimeout,
     Duration? recoveryTimeout,
   })
@@ -87,8 +88,8 @@ class AiChatService {
       _eventIdleTimeout = eventIdleTimeout ?? const Duration(seconds: 60),
       _firstProgressTimeout = firstProgressTimeout ??
           eventIdleTimeout ?? const Duration(seconds: 35),
-      // A live SSE connection may carry keep-alives while DeepSeek queues
-      // inference. Do not discard that request and start the same work again.
+      _queueTimeout = queueTimeout,
+      // Active reasoning can legitimately run longer than an empty queue.
       _firstContentTimeout = firstContentTimeout ?? const Duration(minutes: 11),
       _recoveryTimeout = recoveryTimeout ??
           eventIdleTimeout ?? const Duration(seconds: 45);
@@ -134,6 +135,8 @@ class AiChatService {
   }
   final Duration _eventIdleTimeout;
   final Duration _firstProgressTimeout;
+  final Duration _queueTimeout;
+  void Function()? onRecovery;
   final Duration _firstContentTimeout;
   final Duration _recoveryTimeout;
 
@@ -214,10 +217,23 @@ class AiChatService {
   }) async* {
     var hasContent = false;
     var interrupted = false;
+    final initialWhitespace = StringBuffer();
     try {
       await for (final event in source) {
-        if (event.kind == AiStreamEventKind.content && event.text.isNotEmpty) {
+        if (event.kind == AiStreamEventKind.replaceContent) {
+          initialWhitespace.clear();
+          hasContent = event.text.trim().isNotEmpty;
+        }
+        if (event.kind == AiStreamEventKind.content && !hasContent) {
+          if (event.text.trim().isEmpty) {
+            if (initialWhitespace.length < 256) initialWhitespace.write(event.text);
+            continue;
+          }
           hasContent = true;
+          if (initialWhitespace.isNotEmpty) {
+            yield AiStreamEvent(kind: event.kind, text: initialWhitespace.toString());
+            initialWhitespace.clear();
+          }
         }
         yield event;
       }
@@ -241,6 +257,7 @@ class AiChatService {
     }
     if (_closed) return;
     if (!hasContent || interrupted) {
+      onRecovery?.call();
       final recovery = _nonStreamingReply(
         provider: provider,
         apiKey: apiKey,
@@ -379,7 +396,10 @@ class AiChatService {
     final choices = payload['choices'] as List<dynamic>?;
     if (choices == null || choices.isEmpty) return '';
     final message = (choices.first as Map?)?['message'] as Map?;
-    final content = message?['content'];
+    return _contentText(message?['content']);
+  }
+
+  String _contentText(Object? content) {
     if (content is String) return content;
     if (content is List) {
       return content.whereType<Map>().map((part) {
@@ -504,7 +524,7 @@ class AiChatService {
         final choices = payload['choices'] as List<dynamic>?;
         if (choices == null || choices.isEmpty) continue;
         final choice = choices.first as Map<String, dynamic>;
-        final delta = choice['delta'] as Map<String, dynamic>?;
+        final delta = (choice['delta'] ?? choice['message']) as Map<String, dynamic>?;
         final calls = delta?['tool_calls'];
         if (searchKey.isNotEmpty && calls is List) {
           for (final call in calls.whereType<Map>()) {
@@ -523,8 +543,8 @@ class AiChatService {
             text: reasoning,
           );
         }
-        final content = delta?['content'];
-        if (content is String && content.isNotEmpty) {
+        final content = _contentText(delta?['content']);
+        if (content.isNotEmpty) {
           yield AiStreamEvent(kind: AiStreamEventKind.content, text: content);
         }
       } on AiChatException {
@@ -687,6 +707,8 @@ class AiChatService {
     }
 
     var replyEnded = false;
+    var transportStarted = false;
+    var hasProgress = false;
     void resetTimer() {
       if (replyEnded) return;
       idleTimer?.cancel();
@@ -704,10 +726,13 @@ class AiChatService {
             .listen(
               (line) {
                 if (finished) return;
-                // SSE comments and empty lines are transport activity too.
-                // DeepSeek uses comments while its model is queued.
-                firstProgressTimer?.cancel();
-                resetTimer();
+                // Transport activity alone must never renew the queue deadline.
+                if (!transportStarted) {
+                  transportStarted = true;
+                  firstProgressTimer?.cancel();
+                  firstProgressTimer = Timer(_queueTimeout, finishWithError);
+                }
+                if (!hasProgress) resetTimer();
                 final data = _sseData(line);
                 if (data == null || data.isEmpty) return;
                 if (data == '[DONE]') {
@@ -728,11 +753,19 @@ class AiChatService {
                     : null;
                 final choice = first is Map ? first : null;
                 final anthropic = payload['type'] == 'content_block_delta';
-                final delta = anthropic ? payload['delta'] : choice?['delta'];
+                final delta = anthropic ? payload['delta'] : choice?['delta'] ?? choice?['message'];
                 if (delta is Map) {
-                  final text = delta[anthropic ? 'text' : 'content'];
-                  if (text is String && text.isNotEmpty) {
-                    firstContentTimer?.cancel();
+                  final text = anthropic ? delta['text'] : _contentText(delta['content']);
+                  final reasoning = delta[anthropic ? 'thinking' : 'reasoning_content'];
+                  final calls = delta['tool_calls'];
+                  final answer = text is String && text.trim().isNotEmpty;
+                  if (answer) firstContentTimer?.cancel();
+                  if (answer ||
+                      (reasoning is String && reasoning.trim().isNotEmpty) ||
+                      (calls is List && calls.isNotEmpty)) {
+                    hasProgress = true;
+                    firstProgressTimer?.cancel();
+                    resetTimer();
                   }
                 }
                 controller.add(payload);
@@ -821,10 +854,7 @@ class AiChatService {
     http.StreamedResponse response, {
     required bool isAnthropic,
   }) async* {
-    final body = await response.stream.bytesToString().timeout(
-      _eventIdleTimeout,
-      onTimeout: () => throw const AiChatException('接口没有返回完整回复，请重试或切换模型'),
-    );
+    final body = await _readResponseBody(response, _eventIdleTimeout);
     try {
       final payload = jsonDecode(body) as Map<String, dynamic>;
       if (payload['error'] != null) throw AiChatException(_readError(body));

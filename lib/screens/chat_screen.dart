@@ -92,6 +92,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _loading = true;
   bool _groupScope = false;
   bool _generating = false;
+  bool _recoveringReply = false;
   bool _evaluatingGroupIntents = false;
   bool _cancelled = false;
   bool _replyQueued = false;
@@ -1260,6 +1261,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _messages.add(newReply);
         _activeReplyId = newReply.id;
       }
+      _recoveringReply = false;
       _generating = true;
       _cancelled = false;
     });
@@ -1275,7 +1277,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       );
       final locationEnabled = await _locationService.isEnabled();
       final currentPlace = await _locationService.currentPlace();
-      if (!mounted || _cancelled) return;
+      if (!mounted) return;
+      if (_cancelled) {
+        setState(() {
+          _generating = false;
+          _activeReplyId = null;
+          _activeRetryIndex = null;
+          _activeRetrySnapshot = null;
+        });
+        return;
+      }
       systemPrompt = _assembledSystemPrompt(
         contextMessages: contextMessages,
         character: speakingCharacter,
@@ -1312,6 +1323,11 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     _activeService = service;
+    service.onRecovery = () {
+      if (mounted && !_cancelled && identical(_activeService, service)) {
+        setState(() => _recoveringReply = true);
+      }
+    };
     service.allowSearch = true;
     service.onSearchStatus = (status) {
       if (mounted && !_cancelled && identical(_activeService, service)) {
@@ -3579,6 +3595,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             visibleMessageIndices: visibleMessageIndices,
                             compact: !isGroup,
                             generating: _generating,
+                            recovering: _recoveringReply,
                             activeRetryIndex: _activeRetryIndex,
                             activeReplyId: _activeReplyId,
                             reasoningExpanded: _reasoningExpanded,

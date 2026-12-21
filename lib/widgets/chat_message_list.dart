@@ -14,6 +14,7 @@ class ChatMessageList extends StatefulWidget {
     required this.messages,
     required this.visibleMessageIndices,
     required this.generating,
+    this.recovering = false,
     this.compact = false,
     required this.activeRetryIndex,
     required this.activeReplyId,
@@ -41,6 +42,7 @@ class ChatMessageList extends StatefulWidget {
   final List<ChatMessage> messages;
   final List<int> visibleMessageIndices;
   final bool generating;
+  final bool recovering;
   final bool compact;
   final int? activeRetryIndex;
   final String? activeReplyId;
@@ -352,6 +354,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                     widget.providers,
                     widget.generating && message.id == widget.activeReplyId,
                     widget.activeRetryIndex != null,
+                    widget.recovering && message.id == widget.activeReplyId,
                     stylePending,
                     styleLearned,
                     widget.compact,
@@ -366,7 +369,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                       message.author == MessageAuthor.character &&
                       message.text.isEmpty &&
                       message.reasoning.isEmpty) {
-                    child = _ThinkingRow(name: speaker);
+                    child = _ThinkingRow(name: speaker, recovering: widget.recovering);
                   } else {
                     final isActiveReply =
                         widget.generating && message.id == widget.activeReplyId;
@@ -471,7 +474,9 @@ class _BuiltMessageAnchor {
 }
 
 class _ThinkingRow extends StatelessWidget {
-  const _ThinkingRow({required this.name});
+  const _ThinkingRow({required this.name, required this.recovering});
+
+  final bool recovering;
 
   final String name;
 
@@ -501,9 +506,13 @@ class _ThinkingRow extends StatelessWidget {
             child: CircularProgressIndicator(strokeWidth: 1.8),
           ),
           const SizedBox(width: 9),
-          Text(
-            '$name 正在想…',
-            style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+          Flexible(
+            child: Text(
+              recovering ? '正在自动恢复回复…' : '$name 正在想…',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 13),
+            ),
           ),
         ],
       ),
