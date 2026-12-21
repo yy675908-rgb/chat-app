@@ -27,6 +27,8 @@ class _ProactiveMessageSettingsScreenState
   String? _selectedCharacterId;
   bool _loading = true;
   bool _saving = false;
+  ProactiveMessagePlan? _plan;
+  bool _canNotify = false;
 
   @override
   void initState() {
@@ -38,11 +40,15 @@ class _ProactiveMessageSettingsScreenState
     final characters = await _chatStore.loadCharacters();
     final selectedCharacterId = await _chatStore.loadSelectedCharacterId();
     final settings = await _store.loadSettings();
+    final plan = await _store.loadPlan();
+    final canNotify = await _notifications.canNotify();
     if (!mounted) return;
     setState(() {
       _characters = characters;
       _selectedCharacterId = selectedCharacterId;
       _settings = settings;
+      _plan = plan;
+      _canNotify = canNotify;
       _loading = false;
     });
   }
@@ -51,6 +57,7 @@ class _ProactiveMessageSettingsScreenState
     ProactiveFrequency.occasional => '偶尔 · 约 48 小时',
     ProactiveFrequency.balanced => '适中 · 约 24 小时',
     ProactiveFrequency.frequent => '较频繁 · 约 8 小时',
+    ProactiveFrequency.often => '常联系 · 约 2 小时',
   };
 
   TimeOfDay _timeFromMinutes(int minutes) =>
@@ -130,13 +137,11 @@ class _ProactiveMessageSettingsScreenState
 
     setState(() => _saving = true);
     try {
-      var settings = _settings;
+      final settings = _settings;
       if (settings.enabled) {
         final granted = await _notifications.requestPermission();
         if (!granted) {
-          settings = settings.copyWith(enabled: false);
-          if (mounted) setState(() => _settings = settings);
-          _notice('没有通知权限，主动消息暂未启用');
+          _notice('通知未获授权，仍可在应用内收到主动消息');
         }
       }
       await _store.saveSettings(settings);
@@ -160,6 +165,7 @@ class _ProactiveMessageSettingsScreenState
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final plan = _plan;
     if (_loading) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
@@ -185,12 +191,26 @@ class _ProactiveMessageSettingsScreenState
             child: SwitchListTile(
               title: const Text('允许角色主动找你'),
               subtitle: const Text(
-                '到时间后本机只发通知；打开 App 后才会按最新对话生成真正的主动内容，不会在后台调用 API。',
+                '聊天不会重置计时。后台到点先提醒，打开林间后根据最近对话生成正文。',
               ),
               value: _settings.enabled,
               onChanged: _setEnabled,
             ),
           ),
+          if (_settings.enabled && plan != null)
+            ListTile(
+              leading: const Icon(Icons.schedule_rounded),
+              title: Text('已安排 · ${plan.characterName}'),
+              subtitle: Text('${plan.dueAt.month}月${plan.dueAt.day}日 '
+                  '${_timeLabel(plan.dueAt.hour * 60 + plan.dueAt.minute)}'
+                  '${plan.retries > 0 ? ' · 正在等待重试' : ''}'),
+            ),
+          if (_settings.enabled && !_canNotify)
+            const ListTile(
+              leading: Icon(Icons.notifications_off_outlined),
+              title: Text('系统通知未开启'),
+              subtitle: Text('请在手机的应用通知设置中允许林间发送通知。'),
+            ),
           const SizedBox(height: 24),
           const Text(
             '角色',

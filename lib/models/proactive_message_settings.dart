@@ -1,4 +1,4 @@
-enum ProactiveFrequency { occasional, balanced, frequent }
+enum ProactiveFrequency { occasional, balanced, frequent, often }
 
 class ProactiveMessageSettings {
   const ProactiveMessageSettings({
@@ -19,6 +19,7 @@ class ProactiveMessageSettings {
     ProactiveFrequency.occasional => 48,
     ProactiveFrequency.balanced => 24,
     ProactiveFrequency.frequent => 8,
+    ProactiveFrequency.often => 2,
   };
 
   ProactiveMessageSettings copyWith({
@@ -77,22 +78,26 @@ class ProactiveMessagePlan {
     required this.characterId,
     required this.characterName,
     required this.dueAt,
+    this.retries = 0,
   });
 
   final String characterId;
   final String characterName;
   final DateTime dueAt;
+  final int retries;
 
   Map<String, Object?> toJson() => {
     'characterId': characterId,
     'characterName': characterName,
     'dueAt': dueAt.toIso8601String(),
+    'retries': retries,
   };
 
   factory ProactiveMessagePlan.fromJson(Map<String, Object?> json) {
     return ProactiveMessagePlan(
       characterId: json['characterId']?.toString() ?? '',
       characterName: json['characterName']?.toString() ?? '',
+      retries: (json['retries'] as num?)?.toInt() ?? 0,
       dueAt:
           DateTime.tryParse(json['dueAt']?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),

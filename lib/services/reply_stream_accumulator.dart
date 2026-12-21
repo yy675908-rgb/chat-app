@@ -16,7 +16,7 @@ class ReplyStreamAccumulator {
       _reply = StringBuffer()..write(event.text);
       _reasoning = StringBuffer();
       reasoningStartedAt = null;
-      answerStartedAt = now ?? DateTime.now();
+      answerStartedAt = event.text.isEmpty ? null : (now ?? DateTime.now());
       usage = event.usage ?? const AiTokenUsage();
     } else if (event.kind == AiStreamEventKind.content) {
       answerStartedAt ??= now ?? DateTime.now();

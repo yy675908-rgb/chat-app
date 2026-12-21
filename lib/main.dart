@@ -54,21 +54,21 @@ class _LinjianPageTransitionsBuilder extends PageTransitionsBuilder {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    final enter = animation.drive(CurveTween(curve: Curves.easeInOutCubic));
+    final enter = animation.drive(CurveTween(curve: Curves.easeOutCubic));
     final exit = secondaryAnimation.drive(
-      CurveTween(curve: Curves.easeInOutCubic),
+      CurveTween(curve: Curves.easeOutCubic),
     );
     return SlideTransition(
       position: Tween<Offset>(
-        begin: const Offset(1, 0),
+        begin: const Offset(0.18, 0),
         end: Offset.zero,
       ).animate(enter),
       child: SlideTransition(
         position: Tween<Offset>(
           begin: Offset.zero,
-          end: const Offset(-0.10, 0),
+          end: const Offset(-0.045, 0),
         ).animate(exit),
-        child: child,
+        child: FadeTransition(opacity: enter, child: child),
       ),
     );
   }
@@ -79,31 +79,31 @@ class CharacterChatApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const ink = Color(0xFF192426);
-    const mist = Color(0xFFF4F6F5);
-    const teal = Color(0xFF3F6B70);
+    const ink = Color(0xFF20231F);
+    const mist = Color(0xFFF6F6F3);
+    const teal = Color(0xFF19584A);
     final scheme = ColorScheme.fromSeed(
       seedColor: teal,
       brightness: Brightness.light,
-      surface: const Color(0xFFFBFCFA),
+      surface: const Color(0xFFFEFDFB),
     ).copyWith(
       primary: teal,
       onPrimary: Colors.white,
-      primaryContainer: const Color(0xFFDDEBEC),
-      onPrimaryContainer: const Color(0xFF17383C),
-      secondary: const Color(0xFF62777A),
-      secondaryContainer: const Color(0xFFE8EEEE),
-      onSecondaryContainer: const Color(0xFF2A3B3E),
-      surface: const Color(0xFFFBFCFA),
+      primaryContainer: const Color(0xFFEEF1EC),
+      onPrimaryContainer: const Color(0xFF1F2924),
+      secondary: const Color(0xFF57635B),
+      secondaryContainer: const Color(0xFFE2EEE6),
+      onSecondaryContainer: const Color(0xFF1D4939),
+      surface: const Color(0xFFFEFDFB),
       surfaceContainerLowest: Colors.white,
-      surfaceContainerLow: const Color(0xFFF7F9F8),
-      surfaceContainer: const Color(0xFFF0F3F2),
-      surfaceContainerHigh: const Color(0xFFE9EEEC),
-      surfaceContainerHighest: const Color(0xFFE2E8E6),
+      surfaceContainerLow: const Color(0xFFF5F5F1),
+      surfaceContainer: const Color(0xFFF1F2EE),
+      surfaceContainerHigh: const Color(0xFFEDEEEA),
+      surfaceContainerHighest: const Color(0xFFE6E8E3),
       onSurface: ink,
-      onSurfaceVariant: const Color(0xFF667174),
-      outline: const Color(0xFFCBD4D2),
-      outlineVariant: const Color(0xFFE1E7E5),
+      onSurfaceVariant: const Color(0xFF666C67),
+      outline: const Color(0xFFCBD0CA),
+      outlineVariant: const Color(0xFFE5E6E2),
       error: const Color(0xFFBA4B4B),
     );
 
@@ -155,17 +155,17 @@ class CharacterChatApp extends StatelessWidget {
           },
         ),
         appBarTheme: const AppBarTheme(
-          backgroundColor: Color(0xFFFBFCFA),
+          backgroundColor: Color(0xFFFEFDFB),
           foregroundColor: ink,
           surfaceTintColor: Colors.transparent,
           centerTitle: false,
           elevation: 0,
           scrolledUnderElevation: 0,
-          toolbarHeight: 62,
+          toolbarHeight: 56,
           titleSpacing: 4,
         ),
         drawerTheme: const DrawerThemeData(
-          backgroundColor: Color(0xFFFBFCFA),
+          backgroundColor: Color(0xFFFEFDFB),
           surfaceTintColor: Colors.transparent,
           width: 300,
           shape: RoundedRectangleBorder(
@@ -178,7 +178,7 @@ class CharacterChatApp extends StatelessWidget {
           elevation: 0,
           margin: EdgeInsets.zero,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
           ),
         ),
         listTileTheme: ListTileThemeData(
@@ -213,19 +213,19 @@ class CharacterChatApp extends StatelessWidget {
             color: scheme.onSurfaceVariant.withValues(alpha: 0.72),
           ),
           border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
             borderSide: BorderSide.none,
           ),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
             borderSide: BorderSide.none,
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
             borderSide: const BorderSide(color: teal, width: 1.4),
           ),
           errorBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
             borderSide: BorderSide(color: scheme.error),
           ),
         ),
@@ -234,7 +234,7 @@ class CharacterChatApp extends StatelessWidget {
             minimumSize: const Size(48, 48),
             padding: const EdgeInsets.symmetric(horizontal: 18),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(17),
             ),
             elevation: 0,
           ),
@@ -243,7 +243,7 @@ class CharacterChatApp extends StatelessWidget {
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(48, 46),
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(17),
             ),
             side: BorderSide(color: scheme.outlineVariant),
           ),
@@ -271,9 +271,9 @@ class CharacterChatApp extends StatelessWidget {
           ),
         ),
         bottomSheetTheme: const BottomSheetThemeData(
-          backgroundColor: Color(0xFFFBFCFA),
+          backgroundColor: Color(0xFFFEFDFB),
           surfaceTintColor: Colors.transparent,
-          modalBackgroundColor: Color(0xFFFBFCFA),
+          modalBackgroundColor: Color(0xFFFEFDFB),
           modalBarrierColor: Color(0x520F1D1F),
           showDragHandle: true,
           shape: RoundedRectangleBorder(
@@ -292,7 +292,7 @@ class CharacterChatApp extends StatelessWidget {
           surfaceTintColor: Colors.transparent,
           textStyle: const TextStyle(color: ink, fontSize: 14),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(17),
           ),
         ),
         menuTheme: MenuThemeData(

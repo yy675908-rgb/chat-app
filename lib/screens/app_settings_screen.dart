@@ -10,6 +10,7 @@ import '../services/backup_service.dart';
 import '../services/location_context_service.dart';
 import 'model_output_settings_screen.dart';
 import 'proactive_message_settings_screen.dart';
+import 'web_search_settings.dart';
 
 class AppSettingsScreen extends StatefulWidget {
   const AppSettingsScreen({
@@ -393,6 +394,18 @@ class _AppSettingsScreenState extends State<AppSettingsScreen> {
                     ),
                   ),
               ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.language_rounded),
+              title: const Text('自动联网'),
+              subtitle: const Text('让角色按需查找实时信息和资料'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const WebSearchSettings()),
+              ),
             ),
           ),
           const SizedBox(height: 10),

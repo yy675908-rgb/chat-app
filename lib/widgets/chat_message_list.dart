@@ -14,6 +14,7 @@ class ChatMessageList extends StatefulWidget {
     required this.messages,
     required this.visibleMessageIndices,
     required this.generating,
+    this.compact = false,
     required this.activeRetryIndex,
     required this.activeReplyId,
     required this.reasoningExpanded,
@@ -40,6 +41,7 @@ class ChatMessageList extends StatefulWidget {
   final List<ChatMessage> messages;
   final List<int> visibleMessageIndices;
   final bool generating;
+  final bool compact;
   final int? activeRetryIndex;
   final String? activeReplyId;
   final bool reasoningExpanded;
@@ -325,7 +327,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                 addRepaintBoundaries: true,
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
+                padding: const EdgeInsets.fromLTRB(18, 8, 16, 16),
                 itemCount: widget.visibleMessageIndices.length,
                 itemBuilder: (context, visibleIndex) {
                   final index = widget.visibleMessageIndices[visibleIndex];
@@ -352,6 +354,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                     widget.activeRetryIndex != null,
                     stylePending,
                     styleLearned,
+                    widget.compact,
                   );
                   final cached = _bubbleCache[message.id];
                   Widget child;
@@ -380,6 +383,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
                             ? message.text.isNotEmpty && !isActiveReply
                             : canEdit;
                     child = MessageBubble(
+                      compact: widget.compact,
                       message: message,
                       characterName: speaker,
                       reasoningInitiallyExpanded: widget.reasoningExpanded,

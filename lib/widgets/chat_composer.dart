@@ -109,26 +109,31 @@ class _ChatComposerState extends State<ChatComposer>
       child: Material(
         color: scheme.surface,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(10, 5, 10, 8),
+          padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               IconButton(
                 tooltip: '新对话',
+                style: IconButton.styleFrom(backgroundColor: scheme.surfaceContainer),
                 onPressed: widget.enabled && !widget.generating
                     ? widget.onNewConversation
                     : null,
-                icon: const Icon(Icons.add_comment_outlined, size: 21),
+                icon: const Icon(Icons.add_rounded, size: 25),
               ),
-              const SizedBox(width: 2),
+              const SizedBox(width: 6),
               Expanded(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: scheme.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(22),
+                    color: scheme.surfaceContainerLowest,
+                    border: Border.all(color: scheme.outlineVariant),
+                    borderRadius: BorderRadius.circular(26),
+                    boxShadow: const [
+                      BoxShadow(color: Color(0x100B241A), blurRadius: 16, offset: Offset(0, 3)),
+                    ],
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.only(left: 15, right: 4),
+                    padding: const EdgeInsets.only(left: 17, right: 1),
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
@@ -189,16 +194,26 @@ class _ChatComposerState extends State<ChatComposer>
                                 widget.enabled && value.text.trim().isNotEmpty;
                             return IconButton(
                               tooltip: '发送',
+                              padding: EdgeInsets.zero,
                               onPressed: canSend
                                   ? () {
                                       HapticFeedback.selectionClick();
                                       widget.onSend();
                                     }
                                   : null,
-                              icon: Icon(
-                                Icons.arrow_upward_rounded,
-                                size: 23,
-                                color: canSend ? scheme.primary : null,
+                              icon: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: canSend ? scheme.primary : scheme.surfaceContainerHigh,
+                                ),
+                                child: Icon(
+                                  Icons.arrow_upward_rounded,
+                                  size: 21,
+                                  color: canSend ? scheme.onPrimary : scheme.onSurfaceVariant,
+                                ),
                               ),
                             );
                           },

@@ -20,6 +20,7 @@ import '../services/group_reply_policy.dart';
 import '../services/location_context_service.dart';
 import '../services/mood_codec.dart';
 import '../services/proactive_message_coordinator.dart';
+import '../services/proactive_message_store.dart';
 import '../services/provider_store.dart';
 import '../services/reply_stream_accumulator.dart';
 import '../services/relationship_learning.dart';
@@ -145,7 +146,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && !_loading) {
+    if (state != AppLifecycleState.resumed) {
+      _proactiveTimer?.cancel();
+    } else if (!_loading) {
       unawaited(_syncProactiveSchedule());
     }
   }
@@ -880,7 +883,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         firstMessageTitle: firstMessageTitle,
       ),
     );
-    unawaited(_proactiveCoordinator.postponeCurrent(characters: _characters));
     await _queueReply();
   }
 
@@ -1309,6 +1311,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     _activeService = service;
+    service.allowSearch = true;
+    service.onSearchStatus = (status) {
+      if (mounted && !_cancelled && identical(_activeService, service)) {
+        _showMessage(status);
+      }
+    };
     final streamState = ReplyStreamAccumulator();
     var pendingStreamScroll = false;
 
@@ -1379,7 +1387,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final fullReply = streamState.fullReply;
       final fullReasoning = streamState.fullReasoning.trim();
       final parsedReply = _splitMoodFromReply(fullReply);
-      final replyText = parsedReply.text;
+      final replyText = parsedReply.text.isEmpty
+          ? ''
+          : parsedReply.text + service.sourceFooter;
       if (!_cancelled && replyText.isEmpty) {
         throw const AiChatException('模型没有返回文字，请检查模型 ID 和接口类型');
       }
@@ -3019,7 +3029,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           .map((item) => item.id == updated.id ? updated : item)
           .toList();
     });
-    unawaited(_proactiveCoordinator.postponeCurrent(characters: _characters));
   }
 
   Future<void> _saveUserIntimacy(int value) async {
@@ -3052,7 +3061,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   Future<void> _syncProactiveSchedule() async {
     _proactiveTimer?.cancel();
-    if (_loading || _characters.isEmpty) return;
+    if (_loading || _characters.isEmpty || _checkingProactiveMessage) return;
     final plan = await _proactiveCoordinator.ensureScheduled(
       characters: _characters,
     );
@@ -3072,7 +3081,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _checkDueProactiveMessage() async {
-    if (_checkingProactiveMessage || _loading || _characters.isEmpty) {
+    if (!mounted || WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+        _checkingProactiveMessage || _loading || _characters.isEmpty) {
       return;
     }
     if (_isBusy) {
@@ -3084,27 +3094,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
     _checkingProactiveMessage = true;
-    ProactiveMessagePlan? consumed;
     try {
-      consumed = await _proactiveCoordinator.consumeDue(
-        characters: _characters,
-      );
+      final consumed = await _proactiveCoordinator.consumeDue(characters: _characters);
       if (consumed == null) return;
-      await _generateProactiveMessage(consumed);
-    } on Object {
-      // Proactive messages are optional and must never disrupt normal chat.
-    } finally {
-      if (consumed != null) {
-        final next = await _proactiveCoordinator.scheduleAfterConsumed(
+      try {
+        await _generateProactiveMessage(consumed);
+      } on Object {
+        final retry = await _proactiveCoordinator.retryFailed(
+          characters: _characters,
+          failed: consumed,
+        );
+        if (mounted) {
+          _showMessage(retry != null && retry.retries > 0
+              ? '主动消息生成失败，稍后自动重试'
+              : '主动消息未送达，请检查网络和模型设置');
+        }
+        return;
+      }
+      if (await const ProactiveMessageStore().loadPlan() == null) {
+        await _proactiveCoordinator.scheduleAfterConsumed(
           characters: _characters,
           consumed: consumed,
         );
-        if (mounted) _armProactiveTimer(next);
       }
+    } finally {
       _checkingProactiveMessage = false;
-      if (consumed == null && mounted) {
-        unawaited(_syncProactiveSchedule());
-      }
+      if (mounted) unawaited(_syncProactiveSchedule());
     }
   }
 
@@ -3120,9 +3135,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     if (character == null) return;
 
     final provider = _selectedProvider;
-    if (provider == null) return;
+    if (provider == null) throw const AiChatException('未配置模型');
     final apiKey = await _loadApiKey(provider);
-    if (apiKey.trim().isEmpty) return;
+    if (apiKey.trim().isEmpty) throw const AiChatException('未配置密钥');
 
     final conversations = await _chatStore.loadConversations(
       characterId: character.id,
@@ -3177,7 +3192,21 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       currentPlace: currentPlace,
       locationEnabled: locationEnabled,
     );
-    if (text.trim().isEmpty) return;
+    if (text.trim().isEmpty) throw const AiChatException('无正文');
+    if (!mounted) return;
+    final settings = await const ProactiveMessageStore().loadSettings();
+    if (!settings.enabled || !settings.enabledCharacterIds.contains(character.id)) {
+      return;
+    }
+    await _waitForPendingPersistence();
+    final latest = await _chatStore.loadConversations(characterId: character.id);
+    if (!latest.any((item) => item.id == targetConversation.id)) return;
+    final live = await _chatStore.loadMessages(targetConversation.id);
+    if (_isBusy || live.length != storedMessages.length ||
+        (live.isNotEmpty && live.last.id != storedMessages.last.id) ||
+        _branchKeyForMessages(live) != _branchKeyForMessages(storedMessages)) {
+      return;
+    }
 
     final now = DateTime.now();
     final newMessage = ChatMessage(
@@ -3188,32 +3217,26 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       branchBindings: _activeBranchBindingsFor(storedMessages),
       speakerCharacterId: character.id,
     );
-    final updatedMessages = [...storedMessages, newMessage];
+    final updatedMessages = [...live, newMessage];
     await _chatStore.saveMessage(
       targetConversation.id,
       newMessage,
       storedMessages.length,
     );
 
-    final updatedConversation = targetConversation.copyWith(updatedAt: now);
-    final updatedConversations =
-        conversations
-            .map(
-              (conversation) => conversation.id == updatedConversation.id
-                  ? updatedConversation
-                  : conversation,
-            )
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    await _chatStore.saveConversations(
-      updatedConversations,
+    final updatedConversation = latest.firstWhere(
+      (item) => item.id == targetConversation.id,
+    ).copyWith(updatedAt: now);
+    await _chatStore.saveConversation(updatedConversation);
+    final updatedConversations = await _chatStore.loadConversations(
       characterId: character.id,
     );
 
     if (!mounted || _groupScope || _profile.id != character.id) return;
     setState(() {
       _conversations = updatedConversations;
-      if (_currentConversation?.id == targetConversation.id) {
+      if (_currentConversation?.id == targetConversation.id && !_isBusy &&
+          _messages.length == live.length) {
         _currentConversation = updatedConversation;
         _messages = updatedMessages;
         _followStreamingOutput = true;
@@ -3361,7 +3384,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               if (scaffold == null) return;
               scaffold.openDrawer();
             },
-            icon: const Icon(Icons.menu_rounded),
+            icon: const Icon(Icons.segment_rounded),
           ),
           titleSpacing: 2,
           title: Row(
@@ -3381,7 +3404,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         CircleAvatar(
-                          radius: 17,
+                          radius: 16,
                           backgroundColor: Theme.of(context)
                               .colorScheme
                               .secondaryContainer,
@@ -3452,8 +3475,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             TextButton(
               onPressed: _showChatModelPicker,
               style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: const Size(0, 40),
+                backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                minimumSize: const Size(0, 34),
               ),
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 96),
@@ -3549,6 +3573,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             controller: _scrollController,
                             messages: _messages,
                             visibleMessageIndices: visibleMessageIndices,
+                            compact: !isGroup,
                             generating: _generating,
                             activeRetryIndex: _activeRetryIndex,
                             activeReplyId: _activeReplyId,

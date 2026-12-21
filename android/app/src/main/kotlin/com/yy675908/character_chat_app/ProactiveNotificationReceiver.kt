@@ -59,7 +59,7 @@ class ProactiveNotificationReceiver : BroadcastReceiver() {
             Notification.Builder(context)
         }
         val notification = builder
-            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setSmallIcon(R.drawable.ic_linjian_message)
             .setContentTitle(title)
             .setContentText(body)
             .setCategory(Notification.CATEGORY_MESSAGE)
