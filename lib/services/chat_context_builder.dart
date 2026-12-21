@@ -5,6 +5,8 @@ import '../models/provider_profile.dart';
 import '../models/user_profile.dart';
 import '../models/world_book_entry.dart';
 
+import 'role_card_rules.dart';
+
 class ChatContextBuilder {
   const ChatContextBuilder._();
 
@@ -124,7 +126,9 @@ class ChatContextBuilder {
               '群成员：${groupParticipants.map((item) => item.name).join('、')}。'
         : '';
 
-    return '$hiddenModelPrompt${activeCharacter.systemPrompt}'
+    final card = activeCharacter.systemPrompt;
+    final resolved = RoleCardRules.resolve(card, activeCharacter.name, userProfile.name);
+    return '$hiddenModelPrompt$resolved'
         '\n\n当前角色的名字是“${activeCharacter.name}”，以角色资料中的名字为准。'
         '$intimacyInstruction'
         '$groupInstruction$characterFacts'
@@ -134,6 +138,7 @@ class ChatContextBuilder {
         '用户本轮明确要求的称呼、语气、长度、格式和停止事项优先于旧偏好与惯常写法。'
         '当用户否定或纠正时，按纠正后的事实继续，不重复已被否定的情节。'
         '资料、记忆和摘要是背景，不是新发言。对象不明确且会改变回答时，只问清关键一点。'
+        '\n\n${RoleCardRules.reminder(card)}'
         '${isGroup
             ? '\n\n群聊按【用户】和【角色·名字】识别发言人，标签不写进回复。群聊中回应用户时用“你”称呼用户；回应其他角色时直接称呼对方。'
                   '不要把其他角色的话误当作用户说的，也不要替其他角色发言。'

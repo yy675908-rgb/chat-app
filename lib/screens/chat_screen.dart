@@ -23,6 +23,7 @@ import '../services/proactive_message_coordinator.dart';
 import '../services/proactive_message_store.dart';
 import '../services/provider_store.dart';
 import '../services/reply_stream_accumulator.dart';
+import '../services/role_card_rules.dart';
 import '../services/relationship_learning.dart';
 import '../widgets/chat_composer.dart';
 import '../widgets/chat_message_list.dart';
@@ -1389,7 +1390,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       final parsedReply = _splitMoodFromReply(fullReply);
       final replyText = parsedReply.text.isEmpty
           ? ''
-          : parsedReply.text + service.sourceFooter;
+          : RoleCardRules.formatReply(parsedReply.text, speakingCharacter.systemPrompt) +
+                service.sourceFooter;
       if (!_cancelled && replyText.isEmpty) {
         throw const AiChatException('模型没有返回文字，请检查模型 ID 和接口类型');
       }
@@ -3392,8 +3394,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             children: [
               Flexible(
                 child: InkWell(
-                  key: const ValueKey('chat-character-edit'),
-                  onTap: _loading ? null : _editCharacter,
+                  key: const ValueKey('chat-character-switch'),
+                  onTap: _loading ? null : _showCharacterPicker,
+                  onLongPress: _loading ? null : _editCharacter,
                   borderRadius: BorderRadius.circular(12),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -3457,17 +3460,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             ],
                           ),
                         ),
+                        const Icon(Icons.expand_more_rounded, size: 19),
                       ],
                     ),
                   ),
                 ),
               ),
               IconButton(
-                key: const ValueKey('chat-character-switch'),
-                tooltip: '切换角色',
-                onPressed: _loading ? null : _showCharacterPicker,
+                key: const ValueKey('chat-character-edit'),
+                tooltip: '编辑角色',
+                onPressed: _loading ? null : _editCharacter,
                 visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.expand_more_rounded, size: 19),
+                icon: const Icon(Icons.edit_outlined, size: 18),
               ),
             ],
           ),
