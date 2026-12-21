@@ -200,12 +200,6 @@ class MessageBubble extends StatelessWidget {
         filled: true,
         busy: styleExtractionPending,
       ),
-      if (compact && onEdit != null)
-        _BubbleAction(
-          tooltip: '编辑',
-          icon: Icons.edit_outlined,
-          onPressed: onEdit,
-        ),
       if (onDelete != null)
         _BubbleAction(
           tooltip: '删除消息',
@@ -299,17 +293,24 @@ class MessageBubble extends StatelessWidget {
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (!compact) ...[
+                // Keep the edit target beside the first line even in solo chat.
+                // Reserve its width while streaming so the text never jumps.
                 if (showActions && onEdit != null)
-                  _BubbleAction(
-                    tooltip: '编辑',
-                    icon: Icons.edit_outlined,
-                    onPressed: onEdit,
+                  SizedBox(
+                    width: 44,
+                    height: 40,
+                    child: IconButton(
+                      tooltip: '编辑',
+                      onPressed: onEdit,
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      alignment: Alignment.topCenter,
+                      padding: const EdgeInsets.only(top: 5),
+                      color: scheme.onSurfaceVariant,
+                    ),
                   )
                 else
-                  const SizedBox(width: 34, height: 32),
-                const SizedBox(width: 11),
-                ],
+                  const SizedBox(width: 44),
+                const SizedBox(width: 1),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
